@@ -133,6 +133,12 @@ async def me(request):
     except (ValueError, TypeError):
         reward, required = 2, 10
 
+    referral_reward_raw = await get_app_setting("referral_reward") or "2"
+    try:
+        referral_reward = max(0, min(1000, int(referral_reward_raw)))
+    except (ValueError, TypeError):
+        referral_reward = 2
+
     return web.json_response({
         "user": {
             "id": int(user["id"]),
@@ -142,6 +148,7 @@ async def me(request):
         "stats": stats,
             "level": compute_user_level(int(stats.get("balance", 0))),
         "referral_link": f"https://t.me/{bot_info.username}?start=ref_{stats['referral_code']}",
+        "referral_reward": referral_reward,
         "tasks": task_list,
         "task": {
             "reward": reward,

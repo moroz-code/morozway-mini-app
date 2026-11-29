@@ -126,6 +126,9 @@
     const profileFriends = document.getElementById("profileFriends");
     const referralCount = document.getElementById("referralCount");
     const referralEarned = document.getElementById("referralEarned");
+    const referralReward = Math.max(0, Math.min(1000, Math.floor(Number(data.referral_reward ?? 2))));
+    const homeReferralReward = document.getElementById("homeReferralReward");
+    if (homeReferralReward) homeReferralReward.textContent = "+" + referralReward;
     const referralLink = document.getElementById("referralLink");
 
     if (homeFriends) homeFriends.textContent = friendsCount;
