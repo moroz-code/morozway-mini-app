@@ -426,6 +426,16 @@ async def withdrawals_handler(request):
                 f"Сумма: {res['amount']} Stars\n"
                 f"Способ: {res['method']}\n"
                 f"Реквизиты: {res['destination']}",
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                    InlineKeyboardButton(
+                        text="✅ Отметить выплаченным",
+                        callback_data=f"wd:paid:{res['withdrawal_id']}",
+                    ),
+                    InlineKeyboardButton(
+                        text="❌ Отклонить и вернуть",
+                        callback_data=f"wd:reject:{res['withdrawal_id']}",
+                    ),
+                ]]),
             )
         except Exception:
             logger.exception("Не удалось отправить уведомление о выводе админу %s", admin_chat_id)
