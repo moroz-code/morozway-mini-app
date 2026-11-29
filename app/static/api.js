@@ -807,55 +807,26 @@
         };
       }
 
-      button.onclick = async () => {
-        const files = Array.from(input.files || []);
-        const currentTaskId = selectedTaskId;
-        const currentRequired = Number(
-          window.commentTaskConfig?.requiredScreenshots || 1
-        );
+      if (counter) {
+        counter.textContent =
+          "Доказательства принимаются в боте: отправь скриншоты напрямую в чат с ботом.";
+      }
+      button.disabled = false;
+      button.textContent = "Открыть бота для отправки фото";
 
-        if (!currentTaskId) {
-          notice.textContent = "Сначала выбери задание из списка.";
-          return;
+      button.onclick = () => {
+        notice.textContent =
+          "Открой чат с ботом в Telegram и отправь туда скриншоты выполненного задания — администратор получит их вместе с твоими данными.";
+        const tg = window.Telegram?.WebApp;
+        const botUsername = String(window.MOROZWAY_BOT_USERNAME || "").replace(/^@/, "");
+        if (botUsername && tg && typeof tg.openTelegramLink === "function") {
+          try {
+            tg.openTelegramLink(`https://t.me/${botUsername}`);
+            return;
+          } catch {}
         }
-        if (files.length !== currentRequired) {
-          notice.textContent =
-            `Нужно выбрать ${currentRequired} скриншотов.`;
-          return;
-        }
-
-        button.disabled = true;
-        button.textContent = "Отправляем...";
-
-        try {
-          const form = new FormData();
-          form.append("task_id", String(currentTaskId));
-          files.forEach(file => {
-            form.append("screenshots", file, file.name);
-          });
-
-          const response = await api("/api/submit", {
-            method: "POST",
-            body: form
-          });
-
-          if (!response.ok) {
-            throw new Error(await parseError(response));
-          }
-
-          const result = await response.json();
-          notice.textContent =
-            "✅ Заявка #" + result.submission_id +
-            " отправлена администратору на проверку.";
-
-          input.value = "";
-          document.getElementById("commentPreview").innerHTML = "";
-          counter.textContent = "Заявка отправлена";
-        } catch (error) {
-          notice.textContent = "Не удалось отправить: " + error.message;
-        } finally {
-          button.disabled = false;
-          button.textContent = "Отправить на проверку";
+        if (tg && typeof tg.close === "function") {
+          try { tg.close(); } catch {}
         }
       };
     };
