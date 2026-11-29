@@ -1064,6 +1064,38 @@ async def open_case_atomic(telegram_id: int, case_id: int) -> dict:
             raise
 
 
+async def list_user_case_openings(telegram_id: int, limit: int = 30) -> list[dict]:
+    """Возвращает историю открытий кейсов только указанного Telegram-пользователя."""
+    safe_limit = max(1, min(100, int(limit)))
+    async with aiosqlite.connect(DB_PATH) as db:
+        rows = await (
+            await db.execute(
+                """
+                SELECT o.id, c.title, o.reward_title, o.reward_amount,
+                       o.price_paid, o.created_at
+                FROM case_openings AS o
+                LEFT JOIN cases AS c ON c.id = o.case_id
+                WHERE o.telegram_id = ?
+                ORDER BY o.id DESC
+                LIMIT ?
+                """,
+                (int(telegram_id), safe_limit),
+            )
+        ).fetchall()
+
+    return [
+        {
+            "id": int(row[0]),
+            "case_title": row[1] or "Кейс",
+            "prize": row[2],
+            "reward_amount": int(row[3] or 0),
+            "price_paid": int(row[4] or 0),
+            "created_at": row[5],
+        }
+        for row in rows
+    ]
+
+
 async def get_leaderboard(user_id: int, limit: int = 15) -> dict:
     lim = max(1, min(50, int(limit)))
     async with aiosqlite.connect(DB_PATH) as db:
