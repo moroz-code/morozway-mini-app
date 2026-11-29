@@ -2,6 +2,7 @@ import asyncio
 import logging
 import os
 import io
+import aiohttp
 
 from dotenv import load_dotenv
 from aiogram import Bot, Dispatcher
@@ -46,7 +47,7 @@ dp = Dispatcher()
 
 from bot.admin_panel import admin_router
 from bot.tasks_admin import tasks_admin_router
-from bot.api import start_api
+from bot.api import start_api, ALLOWED_ORIGINS
 from bot.extended_db import (
     create_submission, mark_submission_failed,
     get_pending_task_submission, add_pending_task_submission_photo,
@@ -808,6 +809,83 @@ async def referral_reward_cmd(message: Message):
         "Изменение действует на будущие активации."
     )
 
+
+
+@dp.message(Command("preflight"))
+async def preflight_cmd(message: Message):
+    """Проверяет критичные настройки перед открытием Mini App пользователям."""
+    if not is_admin(message):
+        return
+
+    checks = []
+    checks.append(("ADMIN_ID", bool(ADMIN_ID), str(ADMIN_ID) if ADMIN_ID else "не задан"))
+    checks.append((
+        "Mini App URL",
+        MINI_APP_URL.startswith("https://"),
+        MINI_APP_URL,
+    ))
+    checks.append((
+        "CORS",
+        "https://moroz-code.github.io" in ALLOWED_ORIGINS,
+        "GitHub Pages origin разрешён" if "https://moroz-code.github.io" in ALLOWED_ORIGINS
+        else "добавь https://moroz-code.github.io в ALLOWED_ORIGINS",
+    ))
+
+    try:
+        bot_info = await bot.get_me()
+        checks.append(("Telegram Bot API", True, f"@{bot_info.username} · ID {bot_info.id}"))
+    except Exception as exc:
+        bot_info = None
+        checks.append(("Telegram Bot API", False, type(exc).__name__))
+
+    chats = await get_required_chats()
+    if not chats:
+        checks.append(("Обязательные подписки", True, "не настроены"))
+    elif bot_info:
+        for chat_id, title, _link, _chat_type in chats:
+            try:
+                member = await bot.get_chat_member(chat_id, bot_info.id)
+                status = str(getattr(member, "status", "")).lower()
+                is_admin = status in ("administrator", "creator")
+                checks.append((
+                    f"Канал: {title}",
+                    is_admin,
+                    "бот администратор" if is_admin else f"статус бота: {status}; нужны права администратора",
+                ))
+            except Exception as exc:
+                checks.append((f"Канал: {title}", False, f"не удалось проверить: {type(exc).__name__}"))
+
+    maintenance = await get_app_setting("maintenance") or "0"
+    checks.append((
+        "Режим техработ",
+        maintenance != "1",
+        "выключен" if maintenance != "1" else "ВКЛЮЧЁН — пользователи не смогут работать",
+    ))
+
+    try:
+        port = int(os.getenv("API_PORT", "8080"))
+        timeout = aiohttp.ClientTimeout(total=4)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.get(f"http://127.0.0.1:{port}/api/health") as response:
+                payload = await response.json(content_type=None)
+                ok = response.status == 200 and payload.get("ok") is True
+                checks.append(("Локальный API", ok, f"HTTP {response.status} · {payload}"))
+    except Exception as exc:
+        checks.append(("Локальный API", False, type(exc).__name__))
+
+    passed = sum(1 for _name, ok, _detail in checks if ok)
+    failed = len(checks) - passed
+    lines = [
+        f"🧪 Предстартовая проверка MOROZWAY: {passed}/{len(checks)}",
+        "",
+    ]
+    for name, ok, detail in checks:
+        lines.append(f"{'✅' if ok else '❌'} {name}: {detail}")
+    lines.extend([
+        "",
+        "Это серверная проверка конфигурации. Первый вход, CAPTCHA, подписки, задание и заявка на вывод дополнительно проверяются реальным тестовым аккаунтом.",
+    ])
+    await message.answer("\n".join(lines))
 
 
 @dp.message(Command("fraud"))
