@@ -147,6 +147,8 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["amount"], database.REFERRAL_REWARD)
         after = await database.get_user_stats(720)
         self.assertEqual(after["balance"], 0)
+        self.assertEqual(after["referral_count"], 0)
+        self.assertEqual(after["referral_earned"], 0)
 
         repeated = await database.revoke_referral_reward(721, "Повтор")
         self.assertFalse(repeated["ok"])
