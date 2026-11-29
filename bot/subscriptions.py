@@ -4,7 +4,7 @@ import aiosqlite
 import logging
 
 logger = logging.getLogger(__name__)
-from bot.database import DB_PATH
+from bot.database import DB_PATH, revoke_referral_reward
 
 
 async def add_required_chat(chat_id, title, invite_link, chat_type="channel"):
@@ -70,20 +70,33 @@ async def get_all_required_chats():
 async def check_user_subscriptions(bot, user_id):
     chats = await get_required_chats()
     missing = []
+    check_errors = []
 
     for chat_id, title, invite_link, chat_type in chats:
         try:
             member = await bot.get_chat_member(chat_id, user_id)
-            if member.status not in ("member", "administrator", "creator"):
-                if not getattr(member, "is_member", False):
-                    missing.append((title, invite_link))
-        except Exception:
+            status = str(getattr(member, "status", "")).lower()
+            subscribed = status in ("member", "administrator", "creator") or (
+                status == "restricted" and bool(getattr(member, "is_member", False))
+            )
+            if not subscribed:
+                missing.append((title, invite_link))
+        except Exception as exc:
             logger.exception(
                 "Не удалось проверить подписку: user_id=%s chat_id=%s",
                 user_id, chat_id
             )
+            check_errors.append(type(exc).__name__)
             missing.append((title, invite_link))
 
+    # Never revoke rewards on a Telegram API/network error: only a confirmed
+    # membership failure is sufficient evidence of an unsubscribe.
+    if missing and not check_errors:
+        await revoke_referral_reward(
+            user_id,
+            "Подтверждена отписка от обязательной подписки: "
+            + ", ".join(title for title, _link in missing),
+        )
     return missing
 
 async def inspect_user_subscriptions(bot, user_id: int) -> dict:
