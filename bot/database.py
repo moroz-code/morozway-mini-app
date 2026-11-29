@@ -1168,6 +1168,70 @@ def compute_user_level(score: int) -> dict:
 
 
 
+async def get_referral_leaderboard(user_id: int, limit: int = 15) -> dict:
+    """Рейтинг по числу активированных приглашённых без отозванных наград."""
+    lim = max(1, min(50, int(limit)))
+    async with aiosqlite.connect(DB_PATH) as db:
+        rows = await (
+            await db.execute(
+                """
+                SELECT
+                    u.telegram_id,
+                    u.username,
+                    u.first_name,
+                    (
+                        SELECT COUNT(*)
+                        FROM users invitees
+                        WHERE invitees.referred_by = u.telegram_id
+                          AND invitees.is_activated = 1
+                          AND COALESCE(invitees.is_blocked, 0) = 0
+                          AND NOT EXISTS (
+                              SELECT 1
+                              FROM transactions reversals
+                              WHERE reversals.operation_key =
+                                    'referral_reversal:' || invitees.telegram_id
+                          )
+                    ) AS referral_count,
+                    (
+                        SELECT COALESCE(SUM(t.amount), 0)
+                        FROM transactions t
+                        WHERE t.telegram_id = u.telegram_id
+                          AND t.operation IN ('referral', 'referral_reversal')
+                    ) AS referral_earned
+                FROM users u
+                WHERE COALESCE(u.is_blocked, 0) = 0
+                ORDER BY referral_count DESC, referral_earned DESC,
+                         u.created_at ASC, u.telegram_id ASC
+                """
+            )
+        ).fetchall()
+
+    ranked = []
+    my_rank = None
+    for rank, row in enumerate(rows, start=1):
+        count = int(row[3] or 0)
+        if count <= 0:
+            continue
+        item = {
+            "rank": len(ranked) + 1,
+            "telegram_id": int(row[0]),
+            "username": row[1] or "",
+            "first_name": row[2] or "Пользователь",
+            "referral_count": count,
+            "referral_earned": int(row[4] or 0),
+        }
+        if item["telegram_id"] == int(user_id):
+            my_rank = item["rank"]
+        ranked.append(item)
+
+    return {
+        "ok": True,
+        "leaderboard": ranked[:lim],
+        "user_rank": my_rank,
+        "total": len(ranked),
+    }
+
+
 async def get_leaderboard(user_id: int, limit: int = 15) -> dict:
     lim = max(1, min(50, int(limit)))
     async with aiosqlite.connect(DB_PATH) as db:
