@@ -25,8 +25,6 @@ from bot.database import (
     create_withdrawal_request,
     list_user_withdrawals,
     compute_user_level,
-    list_cases_with_rewards,
-    open_case_atomic,
     get_leaderboard,
 )
 from bot.extended_db import (
@@ -492,30 +490,6 @@ async def withdrawals_handler(request):
     return web.json_response(res, status=201)
 
 
-async def cases_handler(request):
-    await authenticated_user(request)
-    items = await list_cases_with_rewards(active_only=True)
-    return web.json_response({"ok": True, "cases": items})
-
-
-async def cases_open_handler(request):
-    user = await authenticated_user(request)
-    user_id = int(user["id"])
-    try:
-        payload = await request.json()
-    except Exception:
-        raise web.HTTPBadRequest(text="Invalid JSON payload")
-    try:
-        case_id = int(payload.get("case_id", 0))
-    except (ValueError, TypeError):
-        raise web.HTTPBadRequest(text="Invalid case_id")
-    res = await open_case_atomic(user_id, case_id)
-    if not res.get("ok"):
-        status_code = 403 if res.get("error") in ("account_frozen", "account_blocked") else 400
-        return web.json_response(res, status=status_code)
-
-    return web.json_response(res)
-
 
 async def leaderboard_handler(request):
     user = await authenticated_user(request)
@@ -532,8 +506,6 @@ async def start_api(bot):
     app["bot"] = bot
     app.router.add_get("/api/health", health)
     app.router.add_get("/api/me", me)
-    app.router.add_get("/api/cases", cases_handler)
-    app.router.add_post("/api/cases/open", cases_open_handler)
     app.router.add_get("/api/leaderboard", leaderboard_handler)
     app.router.add_post("/api/captcha/new", captcha_new)
     app.router.add_post("/api/captcha/verify", captcha_verify)

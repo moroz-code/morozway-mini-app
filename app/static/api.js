@@ -393,115 +393,21 @@
   }
 
   async function loadCases() {
-    if (!base || !initData()) return;
     const screen = document.getElementById("caseScreen");
     const costEl = screen?.querySelector(".case-cost");
-    if (costEl && !casesCache.length) {
-      costEl.textContent = "Загружаем кейс...";
-    }
-    try {
-      const response = await api("/api/cases");
-      if (!response.ok) {
-        throw new Error(await parseError(response));
-      }
-      const data = await response.json();
-      casesCache = Array.isArray(data.cases) ? data.cases : [];
-      if (!selectedCaseId && casesCache.length) {
-        selectedCaseId = Number(casesCache[0].id);
-      }
-      renderCaseView();
-    } catch (error) {
-      const resultNotice = document.getElementById("caseResult");
-      if (resultNotice) {
-        resultNotice.textContent = error.message;
-      }
-    }
-  }
-
-  window.spinCase = async function() {
-    if (isSpinning) return;
-    const resultNotice = document.getElementById("caseResult");
     const spinBtn = document.getElementById("spinButton");
-    const track = document.getElementById("caseTrack");
-
-    if (!casesCache.length) {
-      await loadCases();
-    }
-    const activeCase = getActiveCase();
-    if (!activeCase) {
-      if (resultNotice) resultNotice.textContent = "Кейс закрыт";
-      return;
-    }
-
-    isSpinning = true;
+    if (costEl) costEl.textContent = "Временно недоступно";
     if (spinBtn) {
       spinBtn.disabled = true;
-      spinBtn.textContent = "Крутим...";
+      spinBtn.textContent = "Скоро";
     }
-    if (resultNotice) resultNotice.textContent = "";
+    const resultNotice = document.getElementById("caseResult");
+    if (resultNotice) resultNotice.textContent = "Раздел временно отключён.";
+  }
 
-    try {
-      const response = await api("/api/cases/open", {
-        method: "POST",
-        body: { case_id: Number(activeCase.id) }
-      });
-      if (!response.ok) {
-        throw new Error(await parseError(response));
-      }
-      const res = await response.json();
-      if (!res.ok) {
-        throw new Error(res.message || res.error || "Кейс закрыт");
-      }
-
-      const winIndex = 24;
-      const strip = buildRouletteStrip(activeCase.rewards);
-      strip[winIndex] = res.reward;
-
-      if (track) {
-        track.style.transition = "none";
-        track.style.transform = "translateX(0px)";
-        renderRouletteItems(track, strip);
-        void track.offsetWidth;
-        const offset = winIndex * 84 + 37;
-        track.style.transition = "transform 3.6s cubic-bezier(0.12, 0.85, 0.22, 1)";
-        track.style.transform = `translateX(-${offset}px)`;
-      }
-
-      await new Promise(resolve => setTimeout(resolve, 3650));
-
-      if (track) {
-        const winEl = track.querySelector(`[data-slot="${winIndex}"]`);
-        if (winEl) winEl.classList.add("is-winner");
-      }
-
-      if (res.balance !== undefined) {
-        syncBalance(res.balance);
-      }
-      if (res.level && lastData) {
-        lastData.level = res.level;
-        updateProfileLevelRow();
-      }
-
-      const rewardTitle = String(res.reward?.title || "Приз");
-      const emptyHit = isEmptyReward(res.reward);
-
-      if (resultNotice) {
-        resultNotice.textContent = emptyHit
-          ? "⚪ Пусто — в этот раз без приза. Попробуй крутить ещё раз!"
-          : `🎉 Выпало: ${rewardTitle}! Спасибо за прокрут, в скором времени выведем.`;
-      }
-
-    } catch (error) {
-      if (resultNotice) {
-        resultNotice.textContent = error.message;
-      }
-    } finally {
-      isSpinning = false;
-      if (spinBtn) {
-        spinBtn.disabled = false;
-        spinBtn.textContent = "Крутить";
-      }
-    }
+  window.spinCase = function() {
+    const resultNotice = document.getElementById("caseResult");
+    if (resultNotice) resultNotice.textContent = "Раздел временно отключён.";
   };
 
   async function loadLeaderboard() {
