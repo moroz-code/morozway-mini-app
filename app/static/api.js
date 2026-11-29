@@ -764,6 +764,8 @@
       if (counter) counter.textContent = "Выбрано: 0 из " + required;
 
       input.value = "";
+      input.style.display = "none";
+      if (counter) counter.style.display = "none";
       document.getElementById("commentPreview").innerHTML = "";
       button.disabled = true;
       notice.textContent = "";

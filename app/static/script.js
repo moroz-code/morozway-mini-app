@@ -526,7 +526,7 @@ function openCommentTasks() {
         <h3 style="font-size:14px;margin:16px 0 8px;color:#fff">📸 Доказательства</h3>
         <p id="screenshotCounter" style="font-size:13px;color:var(--text-muted);margin-bottom:8px">Выбрано: 0 из 10</p>
 
-        <input id="commentScreenshots" type="file" accept="image/*" multiple>
+        <input id="commentScreenshots" type="file" accept="image/*" multiple style="display:none">
 
         <div id="commentPreview" style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin:10px 0"></div>
 
