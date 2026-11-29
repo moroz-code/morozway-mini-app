@@ -40,18 +40,18 @@ jobs:
           test -n "$VPS_SSH_KEY"
           test -n "$VPS_KNOWN_HOSTS"
           install -d -m 700 ~/.ssh
-          printf '%s\n' "$VPS_SSH_KEY" | tr -d '\r' > ~/.ssh/morozway_deploy
-          chmod 600 ~/.ssh/morozway_deploy
-          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          chmod 600 ~/.ssh/known_hosts
-          ssh-keygen -lf ~/.ssh/known_hosts
+          printf '%s\\n' "$VPS_SSH_KEY" | tr -d '\\r' > "$HOME/.ssh/morozway_deploy"
+          chmod 600 "$HOME/.ssh/morozway_deploy"
+          printf '%s\\n' "$VPS_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+          ssh-keygen -lf "$HOME/.ssh/known_hosts"
 
       - name: Upload archive and deploy
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
         run: |
           set -euo pipefail
-          SSH_OPTS="-i ~/.ssh/morozway_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o BatchMode=yes"
-          scp -P 22 $SSH_OPTS release.tar.gz "morozway-deploy@${VPS_HOST}:/var/lib/morozway-deploy/incoming/release.tar.gz"
-          ssh -p 22 $SSH_OPTS "morozway-deploy@${VPS_HOST}" \
+          KEY="$HOME/.ssh/morozway_deploy"
+          scp -P 22 -i "$KEY" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o BatchMode=yes release.tar.gz "morozway-deploy@${VPS_HOST}:/var/lib/morozway-deploy/incoming/release.tar.gz"
+          ssh -p 22 -i "$KEY" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o BatchMode=yes "morozway-deploy@${VPS_HOST}" \
             'sudo -n /usr/local/sbin/morozway-deploy-release; rc=$?; rm -f /var/lib/morozway-deploy/incoming/release.tar.gz; exit "$rc"'
