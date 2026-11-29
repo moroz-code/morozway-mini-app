@@ -850,8 +850,18 @@
             return;
           }
           if (!response.ok || !result.ok) {
-            status.textContent = result.message || result.error || "Ответ не подошёл. Новая попытка…";
-            await loadMiniAppChallenge();
+            if (result.error === "wrong_answer") {
+              status.textContent = "Неверно. Осталось попыток: " + Number(result.attempts_left || 0) + ".";
+              options.querySelectorAll("button").forEach(item => item.disabled = false);
+              return;
+            }
+            if (result.error === "max_attempts_exceeded" || result.error === "captcha_expired") {
+              status.textContent = result.message || "Проверка истекла. Загружаем новую…";
+              await loadMiniAppChallenge();
+              return;
+            }
+            status.textContent = result.message || result.error || "Не удалось проверить ответ.";
+            options.querySelectorAll("button").forEach(item => item.disabled = false);
             return;
           }
           gate.remove();
