@@ -842,6 +842,120 @@ async def create_withdrawal_request(
             raise
 
 
+async def review_withdrawal_request(
+    withdrawal_id: int,
+    admin_id: int,
+    action: str,
+    comment: str | None = None,
+) -> dict:
+    """Фиксирует ручную выплату или отклоняет заявку с возвратом резерва."""
+    action_clean = str(action or "").strip().lower()
+    if action_clean not in ("paid", "reject"):
+        return {"ok": False, "error": "invalid_action"}
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    comment_clean = (str(comment).strip()[:500] if comment else None)
+
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("PRAGMA foreign_keys = ON")
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            row = await (
+                await db.execute(
+                    "SELECT telegram_id, amount, status FROM withdrawals WHERE id=?",
+                    (int(withdrawal_id),),
+                )
+            ).fetchone()
+            if not row:
+                await db.rollback()
+                return {"ok": False, "error": "not_found"}
+
+            telegram_id, amount, status = int(row[0]), int(row[1]), str(row[2])
+            if status != "created":
+                await db.rollback()
+                return {"ok": False, "error": "already_reviewed", "status": status}
+
+            if action_clean == "reject":
+                await db.execute(
+                    "UPDATE users SET balance=balance+? WHERE telegram_id=?",
+                    (amount, telegram_id),
+                )
+                await db.execute(
+                    """
+                    INSERT OR IGNORE INTO transactions
+                    (telegram_id, amount, operation, description, operation_key, created_at)
+                    VALUES (?, ?, 'withdrawal_refund', ?, ?, ?)
+                    """,
+                    (
+                        telegram_id,
+                        amount,
+                        f"Возврат по отклонённой заявке на вывод #{withdrawal_id}",
+                        f"withdrawal_refund:{int(withdrawal_id)}",
+                        now_iso,
+                    ),
+                )
+                new_status = "rejected"
+            else:
+                new_status = "paid"
+
+            await db.execute(
+                """
+                UPDATE withdrawals
+                SET status=?, admin_comment=?, updated_at=?
+                WHERE id=? AND status='created'
+                """,
+                (new_status, comment_clean, now_iso, int(withdrawal_id)),
+            )
+            balance_row = await (
+                await db.execute(
+                    "SELECT balance FROM users WHERE telegram_id=?",
+                    (telegram_id,),
+                )
+            ).fetchone()
+            await db.commit()
+            return {
+                "ok": True,
+                "withdrawal_id": int(withdrawal_id),
+                "telegram_id": telegram_id,
+                "amount": amount,
+                "status": new_status,
+                "balance": int(balance_row[0]) if balance_row else 0,
+                "admin_id": int(admin_id),
+            }
+        except Exception:
+            await db.rollback()
+            raise
+
+
+async def get_pending_withdrawals(limit: int = 10) -> list[dict]:
+    """Возвращает только ожидающие ручной обработки заявки на вывод."""
+    safe_limit = max(1, min(50, int(limit)))
+    async with aiosqlite.connect(DB_PATH) as db:
+        rows = await (
+            await db.execute(
+                """
+                SELECT id, telegram_id, amount, method, destination, created_at
+                FROM withdrawals
+                WHERE status='created'
+                ORDER BY id ASC
+                LIMIT ?
+                """,
+                (safe_limit,),
+            )
+        ).fetchall()
+    return [
+        {
+            "id": int(row[0]),
+            "telegram_id": int(row[1]),
+            "amount": int(row[2]),
+            "method": row[3],
+            "destination": row[4],
+            "created_at": row[5],
+        }
+        for row in rows
+    ]
+
+
 async def list_user_withdrawals(telegram_id: int, limit: int = 20) -> list[dict]:
     async with aiosqlite.connect(DB_PATH) as db:
         async with db.execute(

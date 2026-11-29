@@ -19,6 +19,7 @@ from bot.extended_db import (
     review_submission,
     notify_submission_review,
 )
+from bot.database import review_withdrawal_request, get_pending_withdrawals
 from bot.subscriptions import (
     get_all_required_chats,
     add_required_chat,
@@ -53,6 +54,7 @@ def main_menu_kb():
             InlineKeyboardButton(text="📥 Заявки", callback_data="adm:subs"),
         ],
         [
+            InlineKeyboardButton(text="💸 Выводы", callback_data="adm:withdrawals"),
             InlineKeyboardButton(text="🔄 Обновить", callback_data="adm:home"),
         ],
     ])
@@ -478,3 +480,93 @@ async def handle_custom_reject_reason(message: Message):
         message.bot, message, message.from_user.id, sid, approve=False, reason=reason
     )
     await message.answer(msg)
+
+
+
+@admin_router.callback_query(F.data.startswith("wd:"))
+async def cb_withdrawal_review(query: CallbackQuery):
+    if not query.from_user or not is_admin_id(query.from_user.id):
+        await query.answer("Нет доступа", show_alert=True)
+        return
+
+    parts = (query.data or "").split(":")
+    if len(parts) != 3 or parts[1] not in ("paid", "reject") or not parts[2].isdigit():
+        await query.answer("Некорректная заявка", show_alert=True)
+        return
+
+    withdrawal_id = int(parts[2])
+    action = parts[1]
+    result = await review_withdrawal_request(
+        withdrawal_id,
+        query.from_user.id,
+        action,
+    )
+    if not result.get("ok"):
+        error = result.get("error")
+        message = "Заявка не найдена" if error == "not_found" else "Заявка уже обработана"
+        await query.answer(message, show_alert=True)
+        return
+
+    user_id = int(result["telegram_id"])
+    amount = int(result["amount"])
+    if action == "paid":
+        admin_text = f"✅ Заявка на вывод #{withdrawal_id} отмечена выплаченной."
+        user_text = f"✅ Заявка на вывод #{withdrawal_id} на {amount} Stars отмечена владельцем как выплаченная."
+    else:
+        admin_text = f"❌ Заявка на вывод #{withdrawal_id} отклонена. {amount} Stars возвращены на баланс."
+        user_text = f"❌ Заявка на вывод #{withdrawal_id} отклонена. {amount} Stars возвращены на ваш баланс."
+
+    await query.answer("Статус сохранён")
+    try:
+        await query.message.edit_text(admin_text)
+    except Exception:
+        pass
+    try:
+        await query.bot.send_message(user_id, user_text)
+    except Exception:
+        pass
+
+
+
+@admin_router.callback_query(F.data == "adm:withdrawals")
+async def cb_withdrawals(query: CallbackQuery):
+    if not query.from_user or not is_admin_id(query.from_user.id):
+        await query.answer("Нет доступа", show_alert=True)
+        return
+
+    items = await get_pending_withdrawals(limit=10)
+    if not items:
+        text = "💸 Заявки на вывод\n\nНет заявок, ожидающих обработки."
+        keyboard = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="⬅️ Назад", callback_data="adm:home")]
+        ])
+    else:
+        lines = ["💸 Заявки на вывод (ожидают обработки):"]
+        rows = []
+        for item in items:
+            lines.append(
+                f"\n#{item['id']} · {item['amount']} Stars\n"
+                f"Telegram ID: {item['telegram_id']}\n"
+                f"Получатель: {item['destination']}\n"
+                f"Способ: {item['method']}\n"
+                f"Дата: {str(item['created_at'])[:19]}"
+            )
+            rows.append([
+                InlineKeyboardButton(
+                    text=f"✅ Выплачено #{item['id']}",
+                    callback_data=f"wd:paid:{item['id']}",
+                ),
+                InlineKeyboardButton(
+                    text=f"❌ Отклонить #{item['id']}",
+                    callback_data=f"wd:reject:{item['id']}",
+                ),
+            ])
+        rows.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="adm:home")])
+        text = "\n".join(lines)
+        keyboard = InlineKeyboardMarkup(inline_keyboard=rows)
+
+    try:
+        await query.message.edit_text(text, reply_markup=keyboard)
+    except Exception:
+        await query.message.answer(text, reply_markup=keyboard)
+    await query.answer()

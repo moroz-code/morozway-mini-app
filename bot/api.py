@@ -123,18 +123,7 @@ async def me(request):
 
     bot = request.app["bot"]
     bot_info = await bot.get_me()
-    tasks = await get_tasks(active_only=True)
-    task_list = [
-        {
-            "id": row[0],
-            "title": row[1],
-            "description": row[2],
-            "comment": row[3],
-            "reward": row[4],
-            "required_screenshots": row[5],
-        }
-        for row in tasks
-    ]
+    task_list = await get_tasks_for_user(int(user["id"]), active_only=True)
 
     reward = await get_app_setting("comment_reward") or "2"
     required = await get_app_setting("comment_screenshots_required") or "10"
@@ -245,12 +234,15 @@ async def submit(request):
     if not ADMIN_ID:
         raise web.HTTPServiceUnavailable(text="ADMIN_ID is not configured")
 
-    sid = await create_submission(
-        user_id,
-        task_id,
-        comment_text=comment_text,
-        screenshots=images,
-    )
+    try:
+        sid = await create_submission(
+            user_id,
+            task_id,
+            comment_text=comment_text,
+            screenshots=images,
+        )
+    except ValueError as exc:
+        raise web.HTTPConflict(text=str(exc))
     if sid is None:
         raise web.HTTPConflict(text="You already have a pending submission")
 
@@ -431,6 +423,16 @@ async def withdrawals_handler(request):
                 f"Сумма: {res['amount']} Stars\n"
                 f"Способ: {res['method']}\n"
                 f"Реквизиты: {res['destination']}",
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                    InlineKeyboardButton(
+                        text="✅ Отметить выплаченным",
+                        callback_data=f"wd:paid:{res['withdrawal_id']}",
+                    ),
+                    InlineKeyboardButton(
+                        text="❌ Отклонить и вернуть",
+                        callback_data=f"wd:reject:{res['withdrawal_id']}",
+                    ),
+                ]]),
             )
         except Exception:
             logger.exception("Не удалось отправить уведомление о выводе админу %s", admin_chat_id)
@@ -459,6 +461,7 @@ async def cases_open_handler(request):
     if not res.get("ok"):
         status_code = 403 if res.get("error") in ("account_frozen", "account_blocked") else 400
         return web.json_response(res, status=status_code)
+
     return web.json_response(res)
 
 
