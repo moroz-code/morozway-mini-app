@@ -557,9 +557,9 @@
 
   function statusLabel(status) {
     const s = String(status || "").toLowerCase();
-    if (s === "pending") return "⏳ На проверке";
+    if (s === "pending" || s === "created") return "⏳ На рассмотрении";
     if (s === "approved" || s === "completed" || s === "paid") return "✅ Выплачено";
-    if (s === "rejected" || s === "canceled") return "❌ Отклонено";
+    if (s === "rejected" || s === "canceled") return "❌ Отклонено · сумма возвращена";
     return escapeHTML(status || "—");
   }
 
