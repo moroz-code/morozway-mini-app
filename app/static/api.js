@@ -739,5 +739,166 @@
     };
   }
 
-  refresh();
+  function ensureOnboardingGate() {
+    let gate = document.getElementById("morozwayOnboardingGate");
+    if (gate) return gate;
+    gate = document.createElement("div");
+    gate.id = "morozwayOnboardingGate";
+    gate.style.cssText = [
+      "position:fixed", "inset:0", "z-index:99999", "display:flex",
+      "align-items:center", "justify-content:center", "padding:20px",
+      "background:rgba(5,6,12,.94)", "backdrop-filter:blur(18px)",
+      "-webkit-backdrop-filter:blur(18px)", "color:#fff",
+      "font-family:inherit", "overflow:auto"
+    ].join(";");
+    const panel = document.createElement("section");
+    panel.id = "morozwayOnboardingPanel";
+    panel.style.cssText = [
+      "width:min(100%,420px)", "padding:24px", "border-radius:24px",
+      "background:rgba(255,255,255,.07)", "border:1px solid rgba(255,255,255,.13)",
+      "box-shadow:0 20px 70px rgba(0,0,0,.4)", "text-align:center"
+    ].join(";");
+    gate.appendChild(panel);
+    document.body.appendChild(gate);
+    return gate;
+  }
+
+  function renderGateMessage(title, message) {
+    const gate = ensureOnboardingGate();
+    const panel = gate.querySelector("#morozwayOnboardingPanel");
+    panel.replaceChildren();
+    const heading = document.createElement("h2");
+    heading.textContent = title;
+    heading.style.cssText = "font-size:21px;margin:0 0 12px";
+    const copy = document.createElement("p");
+    copy.textContent = message;
+    copy.style.cssText = "font-size:14px;line-height:1.55;color:rgba(255,255,255,.72);margin:0";
+    panel.append(heading, copy);
+  }
+
+  function renderSubscriptionGate(missing) {
+    const gate = ensureOnboardingGate();
+    const panel = gate.querySelector("#morozwayOnboardingPanel");
+    panel.replaceChildren();
+    const heading = document.createElement("h2");
+    heading.textContent = "Подпишись на обязательные каналы";
+    heading.style.cssText = "font-size:20px;margin:0 0 10px";
+    const copy = document.createElement("p");
+    copy.textContent = "Для доступа к MOROZWAY подпишись на все каналы, затем нажми кнопку проверки.";
+    copy.style.cssText = "font-size:13px;line-height:1.5;color:rgba(255,255,255,.7);margin:0 0 16px";
+    panel.append(heading, copy);
+
+    (Array.isArray(missing) ? missing : []).forEach(item => {
+      const link = String(item?.invite_link || "");
+      let parsed;
+      try { parsed = new URL(link); } catch { return; }
+      if (parsed.protocol !== "https:" || !["t.me", "telegram.me"].includes(parsed.hostname)) return;
+      const anchor = document.createElement("a");
+      anchor.href = parsed.href;
+      anchor.target = "_blank";
+      anchor.rel = "noopener noreferrer";
+      anchor.textContent = "📢 " + String(item?.title || "Открыть канал");
+      anchor.style.cssText = [
+        "display:block", "padding:13px 15px", "margin:8px 0",
+        "border-radius:13px", "background:rgba(255,255,255,.1)",
+        "color:#fff", "text-decoration:none", "font-size:14px"
+      ].join(";");
+      panel.appendChild(anchor);
+    });
+
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.textContent = "Я подписался — проверить";
+    retry.style.cssText = "width:100%;margin-top:14px;padding:14px;border:0;border-radius:13px;background:#fff;color:#111;font-weight:700;font-size:14px";
+    retry.addEventListener("click", () => loadMiniAppChallenge());
+    panel.appendChild(retry);
+  }
+
+  function renderCaptchaGate(challenge) {
+    const gate = ensureOnboardingGate();
+    const panel = gate.querySelector("#morozwayOnboardingPanel");
+    panel.replaceChildren();
+    const heading = document.createElement("h2");
+    heading.textContent = "Проверка безопасности";
+    heading.style.cssText = "font-size:21px;margin:0 0 10px";
+    const copy = document.createElement("p");
+    copy.textContent = "Реши простой пример, чтобы активировать аккаунт.";
+    copy.style.cssText = "font-size:13px;color:rgba(255,255,255,.7);margin:0 0 18px";
+    const question = document.createElement("div");
+    question.textContent = String(challenge?.question || "Выбери правильный ответ");
+    question.style.cssText = "font-size:19px;font-weight:700;margin:0 0 18px";
+    const options = document.createElement("div");
+    options.style.cssText = "display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px";
+    const status = document.createElement("p");
+    status.style.cssText = "min-height:20px;font-size:13px;color:rgba(255,255,255,.72);margin:14px 0 0";
+    (Array.isArray(challenge?.options) ? challenge.options : []).forEach(option => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = String(option);
+      button.style.cssText = "padding:15px;border:1px solid rgba(255,255,255,.16);border-radius:13px;background:rgba(255,255,255,.09);color:#fff;font-size:17px;font-weight:700";
+      button.addEventListener("click", async () => {
+        options.querySelectorAll("button").forEach(item => item.disabled = true);
+        status.textContent = "Проверяем ответ…";
+        try {
+          const response = await api("/api/captcha/verify", {
+            method: "POST",
+            body: { token: String(challenge.token || ""), answer: String(option) }
+          });
+          const result = await response.json().catch(() => ({}));
+          if (response.status === 403 && result.error === "subscriptions_missing") {
+            renderSubscriptionGate(result.missing);
+            return;
+          }
+          if (!response.ok || !result.ok) {
+            status.textContent = result.message || result.error || "Ответ не подошёл. Новая попытка…";
+            await loadMiniAppChallenge();
+            return;
+          }
+          gate.remove();
+          await refresh();
+        } catch (error) {
+          status.textContent = error.message || "Не удалось проверить ответ.";
+          options.querySelectorAll("button").forEach(item => item.disabled = false);
+        }
+      });
+      options.appendChild(button);
+    });
+    panel.append(heading, copy, question, options, status);
+  }
+
+  async function loadMiniAppChallenge() {
+    try {
+      const response = await api("/api/captcha/new", { method: "POST", body: {} });
+      const result = await response.json().catch(() => ({}));
+      if (response.status === 403 && result.error === "subscriptions_missing") {
+        renderSubscriptionGate(result.missing);
+        return;
+      }
+      if (!response.ok) throw new Error(result.message || result.error || await parseError(response));
+      if (result.already_activated) {
+        const gate = document.getElementById("morozwayOnboardingGate");
+        if (gate) gate.remove();
+        await refresh();
+        return;
+      }
+      if (!result.challenge) throw new Error("Сервер не выдал CAPTCHA.");
+      renderCaptchaGate(result.challenge);
+    } catch (error) {
+      renderGateMessage("Не удалось открыть MOROZWAY", error.message || "Проверь соединение и попробуй ещё раз.");
+      const panel = document.getElementById("morozwayOnboardingPanel");
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.textContent = "Повторить";
+      retry.style.cssText = "width:100%;margin-top:16px;padding:13px;border:0;border-radius:12px;background:#fff;color:#111;font-weight:700";
+      retry.addEventListener("click", () => loadMiniAppChallenge());
+      panel.appendChild(retry);
+    }
+  }
+
+  function startMiniAppGate() {
+    if (!base || !initData()) return;
+    loadMiniAppChallenge();
+  }
+
+  startMiniAppGate();
 })();
