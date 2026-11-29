@@ -26,6 +26,7 @@ from bot.database import (
     list_user_withdrawals,
     compute_user_level,
     get_leaderboard,
+    get_referral_leaderboard,
 )
 from bot.extended_db import (
     get_tasks_for_user,
@@ -508,6 +509,12 @@ async def leaderboard_handler(request):
     return web.json_response(data)
 
 
+async def referral_leaderboard_handler(request):
+    user = await authenticated_user(request)
+    data = await get_referral_leaderboard(int(user["id"]), limit=15)
+    return web.json_response(data)
+
+
 async def start_api(bot):
     await init_extra_db()
     app = web.Application(
@@ -518,6 +525,7 @@ async def start_api(bot):
     app.router.add_get("/api/health", health)
     app.router.add_get("/api/me", me)
     app.router.add_get("/api/leaderboard", leaderboard_handler)
+    app.router.add_get("/api/referral-leaderboard", referral_leaderboard_handler)
     app.router.add_post("/api/captcha/new", captcha_new)
     app.router.add_post("/api/captcha/verify", captcha_verify)
     app.router.add_post("/api/submit/start", submit_start)
