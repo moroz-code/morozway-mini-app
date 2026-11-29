@@ -70,6 +70,50 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
         stats2 = await database.get_user_stats(100)
         self.assertEqual(stats2["balance"], database.REFERRAL_REWARD)
 
+    async def test_captcha_activation_grants_referral_once(self):
+        referrer = await database.register_user(710, "referrer", "Referrer")
+        await database.register_user(
+            711, "captcha_invitee", "CAPTCHA Invitee",
+            referral_code=referrer["referral_code"],
+        )
+        challenge = await database.create_captcha_challenge(711)
+
+        # The answer is intentionally not returned by the public challenge API.
+        # Recover it only inside this isolated unit test from the stored hash.
+        candidates = [str(n) for n in range(0, 32)]
+        stored_hash = await self._captcha_hash(challenge["token"])
+        correct = next(
+            value for value in candidates
+            if database._hash_captcha_answer(challenge["token"], value) == stored_hash
+        )
+
+        result = await database.verify_captcha_challenge(
+            711, challenge["token"], correct
+        )
+        self.assertTrue(result["ok"])
+        self.assertTrue(await extended_db.get_user_active(711))
+        self.assertTrue(await database.has_captcha_passed(711))
+
+        stats = await database.get_user_stats(710)
+        self.assertEqual(stats["balance"], database.REFERRAL_REWARD)
+        self.assertEqual(stats["referral_earned"], database.REFERRAL_REWARD)
+
+        repeated = await database.verify_captcha_challenge(
+            711, challenge["token"], correct
+        )
+        self.assertFalse(repeated["ok"])
+        stats_after = await database.get_user_stats(710)
+        self.assertEqual(stats_after["balance"], database.REFERRAL_REWARD)
+
+    async def _captcha_hash(self, token):
+        import aiosqlite
+        async with aiosqlite.connect(database.DB_PATH) as db:
+            row = await (await db.execute(
+                "SELECT answer_hash FROM captcha_challenges WHERE token = ?",
+                (token,),
+            )).fetchone()
+        return row[0]
+
     async def test_self_referral_blocked(self):
         r1 = await database.register_user(300, "self", "Self")
         code = r1["referral_code"]
