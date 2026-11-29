@@ -123,9 +123,9 @@ async def show_access(chat_id: int, user_id: int):
 
     await bot.send_message(
         chat_id,
-        "✅ Проверка пройдена!\n\n"
-        "⭐ Добро пожаловать в Free Stars!\n\n"
-        "Выполняй задания, приглашай друзей и получай Telegram Stars.",
+        "✅ Подписки подтверждены.\n\n"
+        "⭐ Добро пожаловать в Free Stars!\n"
+        "Открой Mini App и пройди проверку безопасности для активации аккаунта.",
         reply_markup=keyboard
     )
 
