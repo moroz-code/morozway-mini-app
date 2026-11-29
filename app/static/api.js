@@ -469,6 +469,51 @@
     }
   }
 
+  async function loadReferralLeaderboard() {
+    const screen = document.getElementById("referralScreen");
+    const list = document.getElementById("refTopList");
+    if (!screen || !list || !base || !initData()) return;
+
+    list.replaceChildren();
+    const loading = document.createElement("li");
+    loading.textContent = "Загружаем рейтинг…";
+    list.appendChild(loading);
+
+    try {
+      const response = await api("/api/referral-leaderboard");
+      if (!response.ok) throw new Error(await parseError(response));
+      const data = await response.json();
+      const items = Array.isArray(data.leaderboard) ? data.leaderboard : [];
+      list.replaceChildren();
+
+      if (!items.length) {
+        const empty = document.createElement("li");
+        empty.textContent = "Пока нет активированных приглашений.";
+        list.appendChild(empty);
+        return;
+      }
+
+      items.forEach(item => {
+        const rank = Number(item.rank);
+        const medal = rank === 1 ? "🥇" : rank === 2 ? "🥈" : rank === 3 ? "🥉" : String(rank) + ".";
+        const name = item.first_name || (item.username ? "@" + item.username : "Участник");
+        const row = document.createElement("li");
+        const label = document.createElement("span");
+        const score = document.createElement("span");
+        label.textContent = medal + " " + name;
+        score.textContent = String(Number(item.referral_count) || 0);
+        score.className = "score";
+        row.append(label, score);
+        list.appendChild(row);
+      });
+    } catch (error) {
+      list.replaceChildren();
+      const failed = document.createElement("li");
+      failed.textContent = "Не удалось загрузить рейтинг: " + String(error.message || "ошибка");
+      list.appendChild(failed);
+    }
+  }
+
   function statusLabel(status) {
     const s = String(status || "").toLowerCase();
     if (s === "pending" || s === "created") return "⏳ На рассмотрении";
@@ -631,6 +676,7 @@
   window.MOROZWAY_LOAD_CASES = loadCases;
   window.MOROZWAY_LOAD_LEADERBOARD = loadLeaderboard;
   window.MOROZWAY_LOAD_WITHDRAWALS = loadWithdrawals;
+  window.MOROZWAY_LOAD_REFERRAL_LEADERBOARD = loadReferralLeaderboard;
 
   if (typeof window.openCase === "function") {
     const original = window.openCase;
@@ -692,7 +738,7 @@
     const original = window.openReferrals;
     window.openReferrals = function() {
       original();
-      refresh();
+      refresh().then(loadReferralLeaderboard);
     };
   }
 
