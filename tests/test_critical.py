@@ -70,6 +70,24 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
         stats2 = await database.get_user_stats(100)
         self.assertEqual(stats2["balance"], database.REFERRAL_REWARD)
 
+    async def test_captcha_reuses_active_challenge_and_enforces_attempt_limit(self):
+        await database.register_user(709, "captcha_user", "CAPTCHA User")
+        first = await database.create_captcha_challenge(709)
+        second = await database.create_captcha_challenge(709)
+        self.assertEqual(first["token"], second["token"])
+
+        wrong = "999"
+        result1 = await database.verify_captcha_challenge(709, first["token"], wrong)
+        self.assertEqual(result1["error"], "wrong_answer")
+        self.assertEqual(result1["attempts_left"], 2)
+        result2 = await database.verify_captcha_challenge(709, first["token"], wrong)
+        self.assertEqual(result2["error"], "wrong_answer")
+        result3 = await database.verify_captcha_challenge(709, first["token"], wrong)
+        self.assertEqual(result3["error"], "max_attempts_exceeded")
+
+        next_challenge = await database.create_captcha_challenge(709)
+        self.assertNotEqual(first["token"], next_challenge["token"])
+
     async def test_captcha_activation_grants_referral_once(self):
         referrer = await database.register_user(710, "referrer", "Referrer")
         await database.register_user(
