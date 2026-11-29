@@ -579,7 +579,7 @@
       const minAmt = minimumWithdrawAmount;
 
       if (noteEl) {
-        noteEl.textContent = `Минимум: ${minAmt} ★. Если на боте хватает звёзд — подарок уходит сразу.`;
+        noteEl.textContent = `Минимум: ${minAmt} ★. Заявка резервирует сумму и отправляется владельцу на ручную обработку.`;
       }
       const customInput = document.getElementById("withdrawCustom");
       if (customInput) {
