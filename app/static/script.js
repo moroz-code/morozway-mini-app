@@ -39,22 +39,32 @@ function openWithdraw() {
     screen.id = "withdrawScreen";
     screen.className = "case-screen";
     screen.innerHTML = `
-      <button class="case-back" onclick="closeWithdraw()">‹</button>
-      <h2>Вывод средств</h2>
-      <div class="case-brand">MOROZ<span>WAY</span></div>
-      <div class="case-balance" id="withdrawBalance">0 ⭐</div>
-      <p class="case-cost">Твой доступный баланс</p>
-      <div class="case-odds">
-        <div><b>Выплаты временно недоступны</b></div>
+      <div class="screen-header">
+        <button class="case-back" onclick="closeWithdraw()">‹</button>
+        <div>
+          <span class="eyebrow">MOROZWAY</span>
+          <h2>Вывод</h2>
+        </div>
       </div>
-      <p id="withdrawStatus">Система выплат ещё подключается. Заявки пока не отправляются.</p>
+
+      <div class="withdraw-balance-block">
+        <div class="withdraw-balance-label">ДОСТУПНЫЙ БАЛАНС</div>
+        <div class="withdraw-balance-value" id="withdrawBalance">0 <span class="star">★</span></div>
+      </div>
+
+      <div class="card withdraw-note">
+        <h3>Выплаты</h3>
+        <p id="withdrawStatus">Система выплат ещё подключается. Заявки пока не отправляются.</p>
+      </div>
     `;
     document.querySelector(".app").appendChild(screen);
   }
 
   const amount = document.querySelector(".balance .amount");
   const display = document.getElementById("withdrawBalance");
-  if (display && amount) display.textContent = amount.textContent.trim();
+  if (display && amount) {
+    display.innerHTML = amount.textContent.trim().replace("★", '<span class="star">★</span>');
+  }
   screen.style.display = "block";
 }
 
@@ -324,37 +334,43 @@ function openReferrals() {
     screen = document.createElement("section");
     screen.id = "referralScreen";
     screen.className = "case-screen";
-
     screen.innerHTML = `
-      <button class="case-back" onclick="closeReferrals()">‹</button>
-      <h2>Рефералы</h2>
-
-      <div class="case-brand">MOROZ<span>WAY</span></div>
-
-      <div class="card">
-        <h3>Приглашай друзей</h3>
-        <p>Получай ⭐ за каждого активного приглашённого друга</p>
-        <div class="case-balance">Награда задаётся администратором</div>
+      <div class="screen-header">
+        <button class="case-back" onclick="closeReferrals()">‹</button>
+        <div>
+          <span class="eyebrow">MOROZWAY</span>
+          <h2>Рефералы</h2>
+        </div>
       </div>
 
-      <div class="card">
-        <small>ВАШИ ПРИГЛАШЁННЫЕ</small>
-        <h2 id="referralCount">0</h2>
+      <div class="ref-reward-hero">
+        <div class="ref-reward-label">ПРИГЛАШАЙ ДРУЗЕЙ</div>
+        <div class="ref-reward-value">★</div>
+        <p>Получай звёзды за активных приглашённых друзей</p>
+        <div class="ref-reward-caption">Размер награды задаётся администратором</div>
       </div>
 
-      <div class="card">
-        <small>ЗАРАБОТАНО ЗА ДРУЗЕЙ</small>
-        <h2 id="referralEarned">0 ⭐</h2>
+      <div class="ref-mini-stats">
+        <div class="ref-mini-stat">
+          <b id="referralCount">0</b>
+          <small>Приглашено</small>
+        </div>
+        <div class="ref-mini-stat">
+          <b id="referralEarned">0 ★</b>
+          <small>Заработано</small>
+        </div>
       </div>
 
-      <div class="card">
-        <h3>Ваша ссылка</h3>
+      <div class="card ref-link-box">
+        <div class="ref-link-heading">ВАША РЕФЕРАЛЬНАЯ ССЫЛКА</div>
         <p id="referralLink">Появится после подключения Telegram</p>
       </div>
 
-      <p>Приглашённые друзья появятся здесь после запуска реферальной системы.</p>
+      <div class="ref-top">
+        <div class="ref-top-title">Как это работает</div>
+        <p class="ref-top-note">Поделись своей ссылкой. Приглашённые друзья появятся здесь после подключения реферальной системы.</p>
+      </div>
     `;
-
     document.querySelector(".app").appendChild(screen);
   }
 

@@ -1997,3 +1997,208 @@ html body .app.page-mode > .theme-popover:not(.page-active) {
 }
 
 /* ===== END MOROZWAY V12 ===== */
+
+
+/* ===== MOROZWAY V13 — THEME + REFERRAL + WITHDRAW ===== */
+
+/* Переключатель темы всегда виден на главной */
+html body .app > header.home-topbar {
+  display: grid !important;
+  visibility: visible !important;
+  opacity: 1 !important;
+}
+html body .app > header.home-topbar .theme-trigger {
+  display: flex !important;
+  visibility: visible !important;
+  opacity: 1 !important;
+  position: relative !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 40px !important;
+  height: 40px !important;
+  min-width: 40px !important;
+  min-height: 40px !important;
+  padding: 0 !important;
+  border: 1px solid rgba(255,255,255,.2) !important;
+  border-radius: 12px !important;
+  color: #fff !important;
+  background: rgba(255,255,255,.09) !important;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.13), 0 5px 16px rgba(0,0,0,.2) !important;
+}
+html body .app > header.home-topbar .theme-trigger svg {
+  display: block !important;
+  width: 21px !important;
+  height: 21px !important;
+  fill: none !important;
+  stroke: currentColor !important;
+  stroke-width: 1.7 !important;
+  stroke-linecap: round !important;
+  stroke-linejoin: round !important;
+}
+html body .app > header.home-topbar .theme-trigger:active {
+  transform: scale(.94) !important;
+}
+html body .app > .theme-popover:not([hidden]) {
+  display: block !important;
+  visibility: visible !important;
+  opacity: 1 !important;
+  position: absolute !important;
+  z-index: 999 !important;
+  top: 66px !important;
+  right: 0 !important;
+  left: auto !important;
+  width: 218px !important;
+}
+html body .app.page-mode > header.home-topbar {
+  display: none !important;
+}
+
+/* Общий заголовок внутренних экранов */
+.case-screen .screen-header {
+  display: flex !important;
+  align-items: center !important;
+  gap: 12px !important;
+  min-height: 43px !important;
+  margin-bottom: 15px !important;
+}
+.case-screen .screen-header > div {
+  min-width: 0 !important;
+}
+.case-screen .screen-header h2 {
+  margin: 1px 0 0 !important;
+  font-size: 21px !important;
+}
+.case-screen .screen-header .eyebrow {
+  font-size: 8px !important;
+  letter-spacing: 2px !important;
+}
+
+/* Вывод — компактная карточка в стиле главной */
+#withdrawScreen .withdraw-balance-block {
+  padding: 17px 15px !important;
+  margin: 0 0 12px !important;
+  border: 1px solid rgba(255,255,255,.13) !important;
+  border-radius: 18px !important;
+  background: linear-gradient(145deg,rgba(255,255,255,.095),rgba(255,255,255,.025)) !important;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.09), 0 12px 25px rgba(0,0,0,.2) !important;
+}
+#withdrawScreen .withdraw-balance-label {
+  color: var(--muted) !important;
+  font-size: 9px !important;
+  font-weight: 800 !important;
+  letter-spacing: 1.5px !important;
+}
+#withdrawScreen .withdraw-balance-value {
+  margin-top: 5px !important;
+  color: var(--text) !important;
+  font-size: 30px !important;
+  font-weight: 800 !important;
+  line-height: 1.1 !important;
+}
+#withdrawScreen .withdraw-balance-value .star {
+  color: var(--accent) !important;
+  font-size: 23px !important;
+}
+#withdrawScreen .withdraw-note {
+  padding: 14px !important;
+  border-radius: 16px !important;
+}
+
+/* Рефералы — компактные стеклянные блоки */
+#referralScreen .ref-reward-hero {
+  padding: 16px !important;
+  margin: 0 0 11px !important;
+  border: 1px solid rgba(255,255,255,.14) !important;
+  border-radius: 19px !important;
+  background: linear-gradient(145deg,rgba(var(--accent-rgb),.19),rgba(255,255,255,.035)) !important;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.10), 0 12px 26px rgba(0,0,0,.2) !important;
+  text-align: center !important;
+}
+#referralScreen .ref-reward-label {
+  color: var(--muted) !important;
+  font-size: 9px !important;
+  font-weight: 800 !important;
+  letter-spacing: 1.5px !important;
+}
+#referralScreen .ref-reward-value {
+  margin: 5px 0 !important;
+  color: var(--accent) !important;
+  font-size: 34px !important;
+  font-weight: 800 !important;
+  line-height: 1.1 !important;
+}
+#referralScreen .ref-reward-hero p {
+  margin: 4px 0 !important;
+  font-size: 12px !important;
+}
+#referralScreen .ref-reward-caption {
+  margin-top: 7px !important;
+  color: var(--muted) !important;
+  font-size: 10px !important;
+}
+#referralScreen .ref-mini-stats {
+  display: grid !important;
+  grid-template-columns: repeat(2,minmax(0,1fr)) !important;
+  gap: 9px !important;
+  margin: 0 0 11px !important;
+}
+#referralScreen .ref-mini-stat {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  min-width: 0 !important;
+  padding: 12px 8px !important;
+  border: 1px solid rgba(255,255,255,.10) !important;
+  border-radius: 15px !important;
+  background: rgba(255,255,255,.045) !important;
+}
+#referralScreen .ref-mini-stat b {
+  color: var(--text) !important;
+  font-size: 21px !important;
+  font-weight: 800 !important;
+}
+#referralScreen .ref-mini-stat small {
+  color: var(--muted) !important;
+  font-size: 10px !important;
+}
+#referralScreen .ref-link-box {
+  padding: 13px !important;
+  margin: 0 0 11px !important;
+  border: 1px solid rgba(255,255,255,.11) !important;
+  border-radius: 15px !important;
+  background: rgba(255,255,255,.045) !important;
+  overflow-wrap: anywhere !important;
+}
+#referralScreen .ref-link-heading {
+  margin-bottom: 7px !important;
+  color: var(--muted) !important;
+  font-size: 9px !important;
+  font-weight: 800 !important;
+  letter-spacing: 1px !important;
+}
+#referralScreen .ref-link-box p {
+  margin: 0 !important;
+  color: var(--text) !important;
+  font-size: 11px !important;
+}
+#referralScreen .ref-top {
+  padding: 13px !important;
+  margin: 0 !important;
+  border: 1px solid rgba(255,255,255,.09) !important;
+  border-radius: 15px !important;
+  background: rgba(255,255,255,.035) !important;
+}
+#referralScreen .ref-top-title {
+  margin-bottom: 5px !important;
+  font-size: 12px !important;
+  font-weight: 800 !important;
+}
+#referralScreen .ref-top-note {
+  margin: 0 !important;
+  color: var(--muted) !important;
+  font-size: 10px !important;
+  line-height: 1.5 !important;
+}
+
+/* ===== END MOROZWAY V13 ===== */
