@@ -81,10 +81,10 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
         # The answer is intentionally not returned by the public challenge API.
         # Recover it only inside this isolated unit test from the stored hash.
         candidates = [str(n) for n in range(0, 32)]
+        stored_hash = await self._captcha_hash(challenge["token"])
         correct = next(
             value for value in candidates
-            if database._hash_captcha_answer(challenge["token"], value)
-            == (await self._captcha_hash(challenge["token"]))
+            if database._hash_captcha_answer(challenge["token"], value) == stored_hash
         )
 
         result = await database.verify_captcha_challenge(
