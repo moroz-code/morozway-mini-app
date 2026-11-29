@@ -927,6 +927,35 @@ async def review_withdrawal_request(
             raise
 
 
+async def get_pending_withdrawals(limit: int = 10) -> list[dict]:
+    """Возвращает только ожидающие ручной обработки заявки на вывод."""
+    safe_limit = max(1, min(50, int(limit)))
+    async with aiosqlite.connect(DB_PATH) as db:
+        rows = await (
+            await db.execute(
+                """
+                SELECT id, telegram_id, amount, method, destination, created_at
+                FROM withdrawals
+                WHERE status='created'
+                ORDER BY id ASC
+                LIMIT ?
+                """,
+                (safe_limit,),
+            )
+        ).fetchall()
+    return [
+        {
+            "id": int(row[0]),
+            "telegram_id": int(row[1]),
+            "amount": int(row[2]),
+            "method": row[3],
+            "destination": row[4],
+            "created_at": row[5],
+        }
+        for row in rows
+    ]
+
+
 async def list_user_withdrawals(telegram_id: int, limit: int = 20) -> list[dict]:
     async with aiosqlite.connect(DB_PATH) as db:
         async with db.execute(
