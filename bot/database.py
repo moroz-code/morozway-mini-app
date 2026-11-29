@@ -7,6 +7,8 @@ from datetime import datetime, timezone
 
 import aiosqlite
 
+# Activation also grants the inviter's one-time referral reward.
+
 DB_PATH = os.path.join(
     os.path.dirname(os.path.dirname(__file__)),
     "database",
@@ -522,6 +524,7 @@ async def verify_captcha_challenge(user_id: int, token: str, answer: str) -> dic
 
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute("PRAGMA foreign_keys = ON")
+        await db.execute("BEGIN IMMEDIATE")
         async with db.execute(
             """
             SELECT user_id, answer_hash, attempts, max_attempts, expires_at, used_at
@@ -583,12 +586,20 @@ async def verify_captcha_challenge(user_id: int, token: str, answer: str) -> dic
             await db.rollback()
             return {"ok": False, "error": "token_already_used", "message": "Этот токен уже использован"}
 
-        await db.execute(
-            "UPDATE users SET captcha_passed = 1, is_activated = 1 WHERE telegram_id = ?",
+        user_cur = await db.execute(
+            "UPDATE users SET captcha_passed = 1 WHERE telegram_id = ?",
             (user_id,),
         )
+        if user_cur.rowcount != 1:
+            await db.rollback()
+            return {"ok": False, "error": "user_not_found", "message": "Пользователь не найден"}
+
         await db.commit()
-        return {"ok": True, "captcha_passed": True, "is_activated": True, "activated_at": now_iso}
+
+    # Use the single canonical activation path so referral rewards are granted
+    # exactly once and only after a valid CAPTCHA challenge has been consumed.
+    await activate_user(user_id)
+    return {"ok": True, "captcha_passed": True, "is_activated": True, "activated_at": now_iso}
 
 
 async def apply_balance_operation(
