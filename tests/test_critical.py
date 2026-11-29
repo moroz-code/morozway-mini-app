@@ -341,6 +341,37 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
         stats_after = await database.get_user_stats(700)
         self.assertEqual(stats_after["balance"], 7)
 
+    async def test_referral_leaderboard_uses_real_activated_invites(self):
+        ref_a = await database.register_user(810, "ref_a", "Ref A")
+        ref_b = await database.register_user(811, "ref_b", "Ref B")
+        await database.register_user(
+            812, "invite_a1", "Invite A1", referral_code=ref_a["referral_code"]
+        )
+        await database.register_user(
+            813, "invite_a2", "Invite A2", referral_code=ref_a["referral_code"]
+        )
+        await database.register_user(
+            814, "invite_b1", "Invite B1", referral_code=ref_b["referral_code"]
+        )
+
+        await database.activate_user(812)
+        await database.activate_user(813)
+        await database.activate_user(814)
+
+        board = await database.get_referral_leaderboard(810, limit=15)
+        self.assertEqual(board["leaderboard"][0]["telegram_id"], 810)
+        self.assertEqual(board["leaderboard"][0]["referral_count"], 2)
+        self.assertEqual(board["user_rank"], 1)
+
+        reversed_reward = await database.revoke_referral_reward(813, "Тест отписки")
+        self.assertTrue(reversed_reward["ok"])
+
+        board_after = await database.get_referral_leaderboard(810, limit=15)
+        row_a = next(item for item in board_after["leaderboard"] if item["telegram_id"] == 810)
+        self.assertEqual(row_a["referral_count"], 1)
+        self.assertEqual(board_after["total"], 2)
+
+
     async def _create_funded_user(self, telegram_id):
         await database.register_user(telegram_id, "withdraw_user", "Withdraw User")
         import aiosqlite
