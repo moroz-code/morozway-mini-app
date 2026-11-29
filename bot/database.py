@@ -482,10 +482,26 @@ async def create_captcha_challenge(user_id: int, ttl_seconds: int = 120, max_att
 
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute("PRAGMA foreign_keys = ON")
-        await db.execute(
-            "DELETE FROM captcha_challenges WHERE user_id = ? AND (used_at IS NOT NULL OR expires_at < ?)",
-            (user_id, now_ts),
-        )
+        active = await (
+            await db.execute(
+                """
+                SELECT token, question, options_json, expires_at, max_attempts
+                FROM captcha_challenges
+                WHERE user_id = ? AND used_at IS NULL AND expires_at >= ?
+                ORDER BY created_at DESC LIMIT 1
+                """,
+                (user_id, now_ts),
+            )
+        ).fetchone()
+        if active:
+            return {
+                "token": active[0],
+                "question": active[1],
+                "options": json.loads(active[2]),
+                "expires_in": max(0, int(float(active[3]) - now_ts)),
+                "max_attempts": int(active[4]),
+            }
+        await db.execute("DELETE FROM captcha_challenges WHERE user_id = ?", (user_id,))
         await db.execute(
             """
             INSERT INTO captcha_challenges
