@@ -142,6 +142,7 @@ async def me(request):
         "stats": stats,
             "level": compute_user_level(int(stats.get("balance", 0))),
         "referral_link": f"https://t.me/{bot_info.username}?start=ref_{stats['referral_code']}",
+        "referral_reward": max(0, min(1000, int(await get_app_setting("referral_reward") or "2"))),
         "tasks": task_list,
         "task": {
             "reward": reward,
