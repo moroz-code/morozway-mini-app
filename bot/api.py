@@ -3,6 +3,7 @@ import json
 import hmac
 import hashlib
 import time
+import logging
 from urllib.parse import parse_qsl
 
 from aiohttp import web
@@ -13,7 +14,21 @@ from aiogram.types import (
     InlineKeyboardButton,
 )
 
-from bot.database import get_user_stats, get_app_setting, is_user_blocked
+from bot.database import (
+    get_user_stats,
+    get_app_setting,
+    is_user_blocked,
+    is_user_frozen,
+    get_user_freeze_info,
+    create_captcha_challenge,
+    verify_captcha_challenge,
+    create_withdrawal_request,
+    list_user_withdrawals,
+    compute_user_level,
+    list_cases_with_rewards,
+    open_case_atomic,
+    get_leaderboard,
+)
 from bot.extended_db import (
     get_tasks_for_user,
     init_extra_db,
@@ -24,6 +39,8 @@ from bot.extended_db import (
     get_task,
 )
 from bot.subscriptions import check_user_subscriptions
+
+logger = logging.getLogger(__name__)
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 ADMIN_ID = int(os.getenv("ADMIN_ID", "0"))
