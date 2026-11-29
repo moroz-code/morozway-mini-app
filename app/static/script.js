@@ -92,7 +92,12 @@ function openWithdraw() {
     if (hist) {
       hist.addEventListener("click", () => {
         const status = document.getElementById("withdrawStatus");
-        if (typeof window.MOROZWAY_LOAD_WITHDRAWALS === "function") {\n          if (status) status.textContent = "Обновляем историю заявок…";\n          window.MOROZWAY_LOAD_WITHDRAWALS();\n        } else if (status) {\n          status.textContent = "История временно недоступна.";\n        }
+        if (typeof window.MOROZWAY_LOAD_WITHDRAWALS === "function") {
+          if (status) status.textContent = "Обновляем историю заявок…";
+          window.MOROZWAY_LOAD_WITHDRAWALS();
+        } else if (status) {
+          status.textContent = "История временно недоступна.";
+        }
       });
     }
   }
