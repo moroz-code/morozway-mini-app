@@ -277,6 +277,10 @@ function openProfile() {
           <b id="profileFriends">0</b>
         </div>
         <div class="profile-stat-row">
+          <span>Заработано за приглашения</span>
+          <b id="profileReferralEarned">0 ★</b>
+        </div>
+        <div class="profile-stat-row">
           <span>Дней в боте</span>
           <b id="profileDays">1</b>
         </div>
