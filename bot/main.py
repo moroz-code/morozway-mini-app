@@ -697,7 +697,11 @@ async def receive_task_submission_photo(message: Message):
     except ValueError as exc:
         if sid is not None:
             await mark_submission_failed(sid)
-        await message.answer(f"Не удалось создать заявку: {exc}")
+        await clear_pending_task_submission(user.id)
+        await message.answer(
+            f"Не удалось создать заявку: {exc}\n"
+            "Сессия очищена. Исправь доказательства и начни отправку заново в Mini App."
+        )
     except Exception:
         if sid is not None:
             await mark_submission_failed(sid)
