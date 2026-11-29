@@ -128,7 +128,7 @@ function openCase() {
 
       
       <div class="case-balance" id="caseBalance">0 ★</div>
-      <p class="case-cost">25 ★ · Прокрут</p>
+      <p class="case-cost">Временно недоступно</p>
 
       <div class="case-roulette">
         <div class="case-pointer"></div>
@@ -152,7 +152,7 @@ function openCase() {
         <div>⚪<b>Пусто</b></div>
       </div>
 
-      <button class="case-spin" id="spinButton" onclick="spinCase()">Крутить</button>
+      <button class="case-spin" id="spinButton" onclick="spinCase()" disabled>Скоро</button>
       <p id="caseResult" style="text-align:center;font-size:14px;color:var(--text-secondary);min-height:20px"></p>
 
       <h3 style="font-size:15px;margin:18px 0 10px;color:#fff">📜 История</h3>
@@ -173,7 +173,7 @@ function closeCase() {
 function spinCase() {
   const resultNotice = document.getElementById("caseResult");
   if (resultNotice) {
-    resultNotice.textContent = "Кейс пока не подключён к серверу. Прокрутка временно недоступна.";
+    resultNotice.textContent = "Раздел временно отключён.";
   }
   return;
 }
