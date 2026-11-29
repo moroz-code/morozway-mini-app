@@ -62,7 +62,7 @@ function openWithdraw() {
         <button type="button" class="btn-primary" style="width:auto;min-width:110px;padding:0 18px" id="withdrawSubmit">Вывести</button>
       </div>
 
-      <p class="withdraw-note">30, 50 и сотни. Если на боте хватает звёзд — подарок уходит сразу.</p>
+      <p class="withdraw-note">Заявка резервирует сумму и отправляется владельцу на ручную обработку. Автоматических выплат нет.</p>
       <button type="button" class="withdraw-history-link" id="withdrawHistoryBtn">История выводов</button>
       <p id="withdrawStatus" style="text-align:center;font-size:13px;color:var(--text-muted);margin-top:10px"></p>
     `;
@@ -83,7 +83,7 @@ function openWithdraw() {
       submit.addEventListener("click", () => {
         const status = document.getElementById("withdrawStatus");
         if (status) {
-          status.textContent = "Система выплат ещё подключается. Заявки пока не отправляются.";
+          status.textContent = "Заявки на вывод обрабатываются владельцем вручную.";
         }
       });
     }
@@ -92,7 +92,7 @@ function openWithdraw() {
     if (hist) {
       hist.addEventListener("click", () => {
         const status = document.getElementById("withdrawStatus");
-        if (status) status.textContent = "История выводов появится после подключения сервера.";
+        if (typeof window.MOROZWAY_LOAD_WITHDRAWALS === "function") {\n          if (status) status.textContent = "Обновляем историю заявок…";\n          window.MOROZWAY_LOAD_WITHDRAWALS();\n        } else if (status) {\n          status.textContent = "История временно недоступна.";\n        }
       });
     }
   }
@@ -343,8 +343,8 @@ function openReferrals() {
       </div>
 
       <div class="ref-reward-hero">
-        <div class="ref-reward-label">за друга, после его задания</div>
-        <div class="ref-reward-value">+<span id="refRewardNum">3</span> <span class="star">★</span></div>
+        <div class="ref-reward-label">за друга после активации аккаунта</div>
+        <div class="ref-reward-value">+<span id="refRewardNum">2</span> <span class="star">★</span></div>
         <div class="ref-link-box" id="referralLink">https://t.me/morozwayapp?start=refdemo</div>
       </div>
 
@@ -354,7 +354,7 @@ function openReferrals() {
           <small>друзей</small>
         </div>
         <div class="ref-mini-stat">
-          <b id="referralEarned">+3</b>
+          <b id="referralEarned">0</b>
           <small>награда</small>
         </div>
         <div class="ref-mini-stat">
