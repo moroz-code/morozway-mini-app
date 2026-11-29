@@ -4,14 +4,16 @@ import os
 import random
 import secrets
 import time
+import io
 
 from dotenv import load_dotenv
 from aiogram import Bot, Dispatcher
 from aiogram.filters import CommandStart, Command
+from aiogram import F
 from aiogram.filters.command import CommandObject
 from aiogram.types import (
     Message, CallbackQuery, ChatJoinRequest,
-    WebAppInfo,
+    WebAppInfo, InputMediaPhoto, BufferedInputFile,
     InlineKeyboardMarkup, InlineKeyboardButton
 )
 
@@ -47,7 +49,8 @@ dp = Dispatcher()
 
 from bot.admin_panel import admin_router
 from bot.tasks_admin import tasks_admin_router
-from bot.api import start_api
+from bot.api import start_api, pending_task_submissions
+from bot.extended_db import create_submission, mark_submission_failed
 
 dp.include_router(admin_router)
 dp.include_router(tasks_admin_router)
@@ -690,6 +693,88 @@ async def unblockuser_cmd(message: Message):
         return
 
     await message.answer(f"✅ Пользователь {target_id} разблокирован.")
+
+
+
+@dp.message(Command("cancel"))
+async def cancel_task_photo_submission(message: Message):
+    uid = message.from_user.id if message.from_user else 0
+    if pending_task_submissions.pop(uid, None):
+        await message.answer("❎ Отправка фотографий отменена. Можешь начать заново в Mini App.")
+    else:
+        await message.answer("Сейчас нет активной отправки фотографий.")
+
+
+@dp.message(F.photo)
+async def receive_task_submission_photo(message: Message):
+    user = message.from_user
+    if not user or user.id not in pending_task_submissions:
+        return
+    session = pending_task_submissions[user.id]
+    photo = message.photo[-1]
+    if photo.file_size and photo.file_size > 5 * 1024 * 1024:
+        await message.answer("Фото больше 5 МБ. Отправь изображение меньшего размера.")
+        return
+    try:
+        info = await bot.get_file(photo.file_id)
+        stream = io.BytesIO()
+        await bot.download_file(info.file_path, destination=stream)
+        data = stream.getvalue()
+        if len(data) > 5 * 1024 * 1024:
+            await message.answer("Фото больше 5 МБ. Отправь изображение меньшего размера.")
+            return
+        session["images"].append((f"telegram_{len(session['images']) + 1}.jpg", data))
+    except Exception:
+        logger.exception("Photo download failed for %s", user.id)
+        await message.answer("Не удалось загрузить фото. Отправь его ещё раз.")
+        return
+    received, required = len(session["images"]), int(session["required"])
+    if received < required:
+        await message.answer(f"✅ Фото принято: {received}/{required}. Отправь следующее.")
+        return
+    pending_task_submissions.pop(user.id, None)
+    sid = None
+    try:
+        sid = await create_submission(user.id, int(session["task_id"]), comment_text=session.get("comment"), screenshots=session["images"])
+        if sid is None:
+            await message.answer("Заявка не создана: возможно, у тебя уже есть заявка на проверке или исчерпан лимит.")
+            return
+        caption = (
+            f"📸 MOROZWAY — заявка #{sid}\nЗадание: {session['task_title']} (#{session['task_id']})\n"
+            f"Пользователь: {user.full_name}\nUsername: @{user.username or 'не указан'}\nTelegram ID: {user.id}"
+        )
+        images = session["images"]
+        if len(images) == 1:
+            filename, data = images[0]
+            await bot.send_photo(ADMIN_ID, BufferedInputFile(data, filename=filename), caption=caption)
+        else:
+            for offset in range(0, len(images), 10):
+                batch = images[offset:offset + 10]
+                media = [InputMediaPhoto(
+                    media=BufferedInputFile(data, filename=filename),
+                    caption=caption if offset == 0 and index == 0 else None,
+                ) for index, (filename, data) in enumerate(batch)]
+                await bot.send_media_group(ADMIN_ID, media)
+        await bot.send_message(
+            ADMIN_ID,
+            f"📥 Новая заявка #{sid}\nЗадание: {session['task_title']} (#{session['task_id']})\n"
+            f"Награда: {session['task_reward']} ⭐\nФотографий: {len(images)}\n"
+            f"Пользователь: {user.full_name}\nUsername: @{user.username or 'не указан'}\nTelegram ID: {user.id}",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text="✅ Одобрить", callback_data=f"adm:approve:{sid}"),
+                InlineKeyboardButton(text="❌ Отклонить", callback_data=f"adm:reject:{sid}"),
+            ]]),
+        )
+        await message.answer(f"✅ Все {required} фотографий получены. Заявка #{sid} отправлена на проверку.")
+    except ValueError as exc:
+        if sid is not None:
+            await mark_submission_failed(sid)
+        await message.answer(f"Не удалось создать заявку: {exc}")
+    except Exception:
+        if sid is not None:
+            await mark_submission_failed(sid)
+        logger.exception("Submission delivery failed for %s", user.id)
+        await message.answer("Не удалось отправить заявку администратору. Попробуй позже.")
 
 
 
