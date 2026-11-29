@@ -99,9 +99,10 @@
     if (trigger) trigger.setAttribute("aria-expanded", "false");
   });
 
-  // Custom crystal snowfall with depth, rotation and gentle sideways drift.
+  // MOROZWAY — лёгкий снег из мягких светлых точек.
   const snow = document.getElementById("snowfield");
-  const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const reducedMotion = window.matchMedia &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   let canvas, ctx, flakes = [], frame = 0, width = 0, height = 0, lastTime = 0;
 
   function resizeSnow() {
@@ -121,39 +122,16 @@
     canvas.style.width = width + "px";
     canvas.style.height = height + "px";
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    flakes = Array.from({length:48}, () => ({
+    flakes = Array.from({length:34}, () => ({
       x: Math.random() * width,
       y: Math.random() * height,
-      r: 1.2 + Math.random() * 2.7,
-      speed: 13 + Math.random() * 29,
-      drift: 5 + Math.random() * 17,
+      r: .7 + Math.random() * 1.05,
+      speed: 10 + Math.random() * 16,
+      drift: 3 + Math.random() * 7,
       phase: Math.random() * Math.PI * 2,
-      spin: (Math.random() - .5) * 1.4,
-      angle: Math.random() * Math.PI * 2,
-      alpha: .25 + Math.random() * .6
+      alpha: .18 + Math.random() * .28
     }));
     drawSnow(0, true);
-  }
-
-  function drawCrystal(f) {
-    ctx.save();
-    ctx.translate(f.x, f.y);
-    ctx.rotate(f.angle);
-    ctx.strokeStyle = `rgba(225,240,255,${f.alpha})`;
-    ctx.lineWidth = Math.max(.65, f.r * .28);
-    ctx.lineCap = "round";
-    for (let arm = 0; arm < 6; arm++) {
-      ctx.rotate(Math.PI / 3);
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(0, -f.r * 2.2);
-      ctx.moveTo(0, -f.r * 1.25);
-      ctx.lineTo(-f.r * .55, -f.r * 1.75);
-      ctx.moveTo(0, -f.r * 1.25);
-      ctx.lineTo(f.r * .55, -f.r * 1.75);
-      ctx.stroke();
-    }
-    ctx.restore();
   }
 
   function drawSnow(time, staticFrame = false) {
@@ -164,13 +142,16 @@
     flakes.forEach(f => {
       if (!staticFrame) {
         f.y += f.speed * dt;
-        f.x += Math.sin(time / 1300 + f.phase) * f.drift * dt;
-        f.angle += f.spin * dt;
-        if (f.y > height + 12) { f.y = -12; f.x = Math.random() * width; }
-        if (f.x < -12) f.x = width + 8;
-        if (f.x > width + 12) f.x = -8;
+        f.x += Math.sin(time / 1800 + f.phase) * f.drift * dt;
+        if (f.y > height + 5) {
+          f.y = -5;
+          f.x = Math.random() * width;
+        }
       }
-      drawCrystal(f);
+      ctx.beginPath();
+      ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(235,242,255,${f.alpha})`;
+      ctx.fill();
     });
     if (!reducedMotion) frame = requestAnimationFrame(drawSnow);
   }
