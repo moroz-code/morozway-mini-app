@@ -766,5 +766,36 @@ async def unfreezeuser_cmd(message: Message):
     await message.answer(f"☀️ Заморозка снята для пользователя {target_id}.")
 
 
+@dp.message(Command("refreward"))
+async def referral_reward_cmd(message: Message):
+    if not is_admin(message):
+        return
+
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) == 1:
+        current = await get_app_setting("referral_reward") or "2"
+        try:
+            current_value = max(0, min(1000, int(current)))
+        except (ValueError, TypeError):
+            current_value = 2
+        await message.answer(f"Текущая награда за приглашённого друга: {current_value} ⭐")
+        return
+
+    try:
+        value = int(parts[1].strip())
+    except ValueError:
+        await message.answer("Формат: /refreward [0–1000]")
+        return
+    if not 0 <= value <= 1000:
+        await message.answer("Награда должна быть от 0 до 1000 Stars.")
+        return
+
+    await set_app_setting("referral_reward", str(value))
+    await message.answer(
+        f"✅ Награда за нового активированного друга установлена: {value} ⭐. "
+        "Изменение действует на будущие активации."
+    )
+
+
 if __name__ == "__main__":
     asyncio.run(main())
