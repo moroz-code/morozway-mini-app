@@ -49,8 +49,12 @@ dp = Dispatcher()
 
 from bot.admin_panel import admin_router
 from bot.tasks_admin import tasks_admin_router
-from bot.api import start_api, pending_task_submissions
-from bot.extended_db import create_submission, mark_submission_failed
+from bot.api import start_api
+from bot.extended_db import (
+    create_submission, mark_submission_failed,
+    get_pending_task_submission, add_pending_task_submission_photo,
+    clear_pending_task_submission,
+)
 
 dp.include_router(admin_router)
 dp.include_router(tasks_admin_router)
@@ -699,7 +703,7 @@ async def unblockuser_cmd(message: Message):
 @dp.message(Command("cancel"))
 async def cancel_task_photo_submission(message: Message):
     uid = message.from_user.id if message.from_user else 0
-    if pending_task_submissions.pop(uid, None):
+    if await clear_pending_task_submission(uid):
         await message.answer("❎ Отправка фотографий отменена. Можешь начать заново в Mini App.")
     else:
         await message.answer("Сейчас нет активной отправки фотографий.")
@@ -708,9 +712,11 @@ async def cancel_task_photo_submission(message: Message):
 @dp.message(F.photo)
 async def receive_task_submission_photo(message: Message):
     user = message.from_user
-    if not user or user.id not in pending_task_submissions:
+    if not user:
         return
-    session = pending_task_submissions[user.id]
+    session = await get_pending_task_submission(user.id)
+    if not session:
+        return
     photo = message.photo[-1]
     if photo.file_size and photo.file_size > 5 * 1024 * 1024:
         await message.answer("Фото больше 5 МБ. Отправь изображение меньшего размера.")
@@ -723,20 +729,26 @@ async def receive_task_submission_photo(message: Message):
         if len(data) > 5 * 1024 * 1024:
             await message.answer("Фото больше 5 МБ. Отправь изображение меньшего размера.")
             return
-        session["images"].append((f"telegram_{len(session['images']) + 1}.jpg", data))
+        progress = await add_pending_task_submission_photo(
+            user.id, f"telegram_{len(session['images']) + 1}.jpg", data
+        )
+        if progress is None:
+            await message.answer("Сессия отправки не найдена. Начни заново в Mini App.")
+            return
+        received, required = progress
+        session = await get_pending_task_submission(user.id)
     except Exception:
-        logger.exception("Photo download failed for %s", user.id)
-        await message.answer("Не удалось загрузить фото. Отправь его ещё раз.")
+        logger.exception("Photo download/save failed for %s", user.id)
+        await message.answer("Не удалось сохранить фото. Отправь его ещё раз.")
         return
-    received, required = len(session["images"]), int(session["required"])
     if received < required:
         await message.answer(f"✅ Фото принято: {received}/{required}. Отправь следующее.")
         return
-    pending_task_submissions.pop(user.id, None)
     sid = None
     try:
         sid = await create_submission(user.id, int(session["task_id"]), comment_text=session.get("comment"), screenshots=session["images"])
         if sid is None:
+            await clear_pending_task_submission(user.id)
             await message.answer("Заявка не создана: возможно, у тебя уже есть заявка на проверке или исчерпан лимит.")
             return
         caption = (
@@ -765,6 +777,7 @@ async def receive_task_submission_photo(message: Message):
                 InlineKeyboardButton(text="❌ Отклонить", callback_data=f"adm:reject:{sid}"),
             ]]),
         )
+        await clear_pending_task_submission(user.id)
         await message.answer(f"✅ Все {required} фотографий получены. Заявка #{sid} отправлена на проверку.")
     except ValueError as exc:
         if sid is not None:
