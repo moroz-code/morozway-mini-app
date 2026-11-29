@@ -1,9 +1,6 @@
 import asyncio
 import logging
 import os
-import random
-import secrets
-import time
 import io
 
 from dotenv import load_dotenv
@@ -19,8 +16,7 @@ from aiogram.types import (
 
 from bot.database import (
     set_user_frozen,
-    init_db, register_user, activate_user,
-    set_captcha_passed, has_captcha_passed,
+    init_db, register_user,
     set_app_setting, get_app_setting,
     is_user_blocked, is_user_frozen, block_user, unblock_user, get_user_brief,
     revoke_referral_reward, get_referral_tree, list_fraud_reports
@@ -61,58 +57,6 @@ dp.include_router(admin_router)
 dp.include_router(tasks_admin_router)
 
 MINI_APP_URL = "https://moroz-code.github.io/morozway-mini-app/"
-
-EMOJIS = ["🍀", "⭐", "🔥", "🌙", "🎁", "💎", "🍎", "🚀"]
-
-captcha_sessions = {}
-
-
-def is_admin(message: Message):
-    return bool(message.from_user and message.from_user.id == ADMIN_ID)
-
-
-def captcha_keyboard(challenge_id, answer):
-    options = random.sample([emoji for emoji in EMOJIS if emoji != answer], 4)
-    correct = random.randrange(5)
-    options.insert(correct, answer)
-
-    buttons = [
-        InlineKeyboardButton(
-            text=emoji,
-            callback_data=f"cap:{challenge_id}:{index}"
-        )
-        for index, emoji in enumerate(options)
-    ]
-
-    return InlineKeyboardMarkup(
-        inline_keyboard=[buttons[:3], buttons[3:]]
-    ), correct
-
-
-verified_users = set()
-
-
-async def send_captcha(chat_id: int, user_id: int):
-    answer = random.choice(EMOJIS)
-    challenge_id = secrets.token_hex(5)
-
-    keyboard, correct_index = captcha_keyboard(challenge_id, answer)
-
-    captcha_sessions[user_id] = {
-        "id": challenge_id,
-        "answer": answer,
-        "correct_index": correct_index,
-        "expires": time.monotonic() + 120
-    }
-
-    await bot.send_message(
-        chat_id,
-        "🤖 Проверка на бота\n\n"
-        f"Найди и нажми на эмодзи: {answer}\n\n"
-        "На выполнение есть 2 минуты.",
-        reply_markup=keyboard
-    )
-
 
 async def join_channel_ready():
     link = await get_app_setting("join_link")
@@ -167,10 +111,6 @@ async def show_access(chat_id: int, user_id: int):
         )
         return
 
-    await activate_user(user_id)
-    await set_captcha_passed(user_id, False)
-    verified_users.discard(user_id)
-
     keyboard = InlineKeyboardMarkup(
         inline_keyboard=[[
             InlineKeyboardButton(
@@ -212,55 +152,9 @@ async def start(message: Message, command: CommandObject):
         referral_code
     )
 
-    if result["is_activated"]:
-        await show_access(message.chat.id, user.id)
-        return
-
-    if await has_captcha_passed(user.id):
-        verified_users.add(user.id)
-        await show_access(message.chat.id, user.id)
-        return
-
-    await send_captcha(message.chat.id, user.id)
-
-
-@dp.callback_query(lambda query: query.data and query.data.startswith("cap:"))
-async def captcha_callback(query: CallbackQuery):
-    user_id = query.from_user.id
-    session = captcha_sessions.get(user_id)
-    parts = query.data.split(":")
-
-    if len(parts) != 3 or not session or parts[1] != session["id"]:
-        await query.answer("Эта проверка уже недействительна.", show_alert=True)
-        return
-
-    if time.monotonic() > session["expires"]:
-        captcha_sessions.pop(user_id, None)
-        await query.answer(
-            "Время истекло. Запроси новую проверку командой /start.",
-            show_alert=True
-        )
-        return
-
-    try:
-        selected = int(parts[2])
-    except ValueError:
-        await query.answer("Некорректный ответ.")
-        return
-
-    if selected != session["correct_index"]:
-        captcha_sessions.pop(user_id, None)
-        await query.answer("Неверно. Попробуй ещё раз.", show_alert=True)
-        await send_captcha(query.message.chat.id, user_id)
-        return
-
-    captcha_sessions.pop(user_id, None)
-    await set_captcha_passed(user_id, True)
-    verified_users.add(user_id)
-
-    await query.answer("Проверка пройдена!")
-    await query.message.edit_text("✅ CAPTCHA пройдена. Проверяем подписки...")
-    await show_access(query.message.chat.id, user_id)
+    # CAPTCHA is completed inside the Mini App. The API activates the user
+    # only after the challenge has been solved and subscriptions are confirmed.
+    await show_access(message.chat.id, user.id)
 
 
 @dp.callback_query(lambda query: query.data == "check_subscriptions")
@@ -270,16 +164,6 @@ async def check_subscriptions_callback(query: CallbackQuery):
     if await is_user_blocked(user_id):
         await query.answer("Ваш аккаунт заблокирован.", show_alert=True)
         return
-
-    if user_id not in verified_users:
-        if await has_captcha_passed(user_id):
-            verified_users.add(user_id)
-        else:
-            await query.answer(
-                "Сначала пройди проверку на бота командой /start.",
-                show_alert=True
-            )
-            return
 
     if not await join_channel_ready():
         await query.answer(
@@ -296,10 +180,6 @@ async def check_subscriptions_callback(query: CallbackQuery):
             show_alert=True
         )
         return
-
-    await activate_user(user_id)
-    await set_captcha_passed(user_id, False)
-    verified_users.discard(user_id)
 
     await query.message.edit_text(
         "✅ Подписка проверена! Теперь можешь открыть Free Stars.",
