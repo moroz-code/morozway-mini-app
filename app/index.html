@@ -2,58 +2,84 @@
 <html lang="ru">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-  <meta name="theme-color" content="#09090c">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#07070c">
   <title>MOROZWAY</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="static/style.css?v=morozway-v14-20261129">
-  <link rel="stylesheet" href="static/home-layout.css?v=morozway-v14-20261129">
-  <link rel="stylesheet" href="static/premium-v14.css?v=morozway-v14-20261129">
+  <link rel="stylesheet" href="static/style.css">
+  <link rel="stylesheet" href="static/home-layout.css?v=morozway-v11-restored-20261129">
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body>
   <div class="ambient ambient-one" aria-hidden="true"></div>
   <div class="ambient ambient-two" aria-hidden="true"></div>
+  <div class="ambient ambient-three" aria-hidden="true"></div>
   <div id="snowfield" aria-hidden="true"></div>
 
   <main class="app">
 
     <header class="home-topbar" aria-label="Быстрые действия">
-      <button class="topbar-button profile-trigger" type="button" aria-label="Профиль">
+      <button class="topbar-button" type="button" aria-label="Профиль" onclick="openProfile()">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c.5-4 3-6 7-6s6.5 2 7 6"/></svg>
       </button>
       <div class="topbar-balance"><span class="topbar-amount">0</span><span aria-hidden="true">★</span></div>
-      <button class="topbar-button theme-trigger" type="button" aria-label="Цветовая тема" aria-expanded="false">
+      <button class="topbar-button theme-trigger" type="button" aria-label="Цветовая тема" aria-expanded="false" onclick="toggleThemePicker()">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.5"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg>
       </button>
     </header>
 
-    <div class="theme-popover" id="themePopover" aria-label="Выбор цветовой темы" hidden>
-      <div class="theme-popover-title">Цвет оформления</div>
-      <div class="theme-options" role="group" aria-label="Цветовая тема">
-        <button class="theme-dot" data-theme="red" aria-label="Красная"></button>
-        <button class="theme-dot" data-theme="blue" aria-label="Синяя"></button>
-        <button class="theme-dot" data-theme="purple" aria-label="Фиолетовая"></button>
-        <button class="theme-dot" data-theme="emerald" aria-label="Изумрудная"></button>
-        <button class="theme-dot" data-theme="pink" aria-label="Розовая"></button>
-        <button class="theme-dot" data-theme="cyan" aria-label="Бирюзовая"></button>
-        <button class="theme-dot" data-theme="orange" aria-label="Оранжевая"></button>
-        <button class="theme-dot" data-theme="gold" aria-label="Золотая"></button>
-        <button class="theme-dot" data-theme="violet" aria-label="Лавандовая"></button>
-        <button class="theme-dot" data-theme="ice" aria-label="Ледяная"></button>
-        <button class="theme-dot" data-theme="mint" aria-label="Мятная"></button>
-        <button class="theme-dot" data-theme="rose" aria-label="Малиновая"></button>
+    <!-- Theme bottom sheet -->
+    <div class="theme-sheet" id="themePopover" hidden>
+      <div class="theme-sheet-backdrop" onclick="toggleThemePicker()"></div>
+      <div class="theme-sheet-panel" role="dialog" aria-label="Оформление">
+        <div class="theme-sheet-handle"></div>
+        <div class="theme-sheet-header">
+          <span class="theme-sheet-title">Оформление</span>
+          <button class="theme-sheet-close" type="button" aria-label="Закрыть" onclick="toggleThemePicker()">×</button>
+        </div>
+        <div class="theme-options" role="group" aria-label="Цветовая тема">
+          <button class="theme-dot" data-theme="blue" aria-label="Blue">
+            <span class="theme-swatch" style="--swatch:#3b82f6"></span>
+            <span class="theme-label">Blue</span>
+          </button>
+          <button class="theme-dot" data-theme="red" aria-label="Red">
+            <span class="theme-swatch" style="--swatch:#ef4444"></span>
+            <span class="theme-label">Red</span>
+          </button>
+          <button class="theme-dot" data-theme="purple" aria-label="Purple">
+            <span class="theme-swatch" style="--swatch:#a855f7"></span>
+            <span class="theme-label">Purple</span>
+          </button>
+          <button class="theme-dot" data-theme="emerald" aria-label="Emerald">
+            <span class="theme-swatch" style="--swatch:#10b981"></span>
+            <span class="theme-label">Emerald</span>
+          </button>
+          <button class="theme-dot" data-theme="gold" aria-label="Gold">
+            <span class="theme-swatch" style="--swatch:#eab308"></span>
+            <span class="theme-label">Gold</span>
+          </button>
+          <button class="theme-dot" data-theme="pink" aria-label="Pink">
+            <span class="theme-swatch" style="--swatch:#ec4899"></span>
+            <span class="theme-label">Pink</span>
+          </button>
+          <button class="theme-dot" data-theme="cyan" aria-label="Cyan">
+            <span class="theme-swatch" style="--swatch:#06b6d4"></span>
+            <span class="theme-label">Cyan</span>
+          </button>
+          <button class="theme-dot" data-theme="mono" aria-label="Mono">
+            <span class="theme-swatch mono-swatch" style="--swatch:#e5e7eb"></span>
+            <span class="theme-label">Mono</span>
+          </button>
+        </div>
       </div>
     </div>
 
     <section class="hero">
       <div class="hero-glow"></div>
-      <img class="hero-mascots" src="static/mascots.png" alt="Персонажи">
-  
+      <img class="hero-mascots" src="static/mascots.png" alt="Персонажи" draggable="false">
     </section>
-
 
     <section class="balance card reveal" aria-label="Баланс">
       <div class="balance-head"><span>БАЛАНС</span></div>
@@ -61,46 +87,68 @@
     </section>
 
     <section class="stats reveal">
-      <div class="stat card"><span class="stat-icon"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c.5-4 3-6 7-6s6.5 2 7 6"/></svg></span><b id="homeFriends">0</b><small>друзей</small></div>
-      <div class="stat card"><span class="stat-icon"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 5 13h6l-1 9 9-12h-6l1-8z"/></svg></span><b id="homeDays">1</b><small>дней в боте</small></div>
-      <div class="stat card"><span class="stat-icon"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="9" width="18" height="12" rx="2"/><path d="M12 9v12M3 13h18M12 9H7.5a2.5 2.5 0 1 1 2.5-2.5V9Zm0 0h4.5A2.5 2.5 0 1 0 14 6.5V9Z"/></svg></span><b id="homeReferralReward">+3</b><small>за друга</small></div>
+      <div class="stat card">
+        <span class="stat-icon">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c.5-4 3-6 7-6s6.5 2 7 6"/></svg>
+        </span>
+        <b id="homeFriends">0</b>
+        <small>друзей</small>
+      </div>
+      <div class="stat card">
+        <span class="stat-icon">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/><circle cx="12" cy="12" r="3"/></svg>
+        </span>
+        <b id="homeDays">1</b>
+        <small>дней в боте</small>
+      </div>
+      <div class="stat card">
+        <span class="stat-icon">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+        </span>
+        <b id="homeReferralReward">+3</b>
+        <small>за друга</small>
+      </div>
     </section>
-
-    <div class="section-heading reveal" style="display:none">
-      <div><span class="eyebrow">ВОЗМОЖНОСТИ</span><h2>Выбирай свой путь</h2></div>
-      <span class="heading-mark">✧</span>
-    </div>
 
     <section class="tiles reveal">
       <button class="tile task-tile" onclick="showSection('Задания')">
-        <span class="tile-icon">☑</span>
-        <span class="tile-copy"><b>Задания</b><small>Зарабатывай звёзды</small></span>
-        <span class="tile-arrow">↗</span>
+        <span class="tile-icon">
+          <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+        </span>
+        <span class="tile-copy"><b>Задания</b><small>заработать звёзды</small></span>
       </button>
       <button class="tile case-tile" onclick="openCase()">
-        <span class="tile-icon">♧</span>
+        <span class="tile-icon">
+          <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="13" rx="2"/><path d="M12 8v13M3 12h18M8 8V6a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+        </span>
         <span class="tile-copy"><b>Кейс</b><small>25 за прокрут</small></span>
-        <span class="tile-arrow">↗</span>
       </button>
     </section>
 
-    <div class="section-heading secondary-heading reveal" style="display:none">
-      <div><span class="eyebrow">ТВОЙ АККАУНТ</span><h2>Быстрый доступ</h2></div>
-    </div>
     <section class="links card reveal">
-      <button onclick="showSection('Вывод')"><span class="link-icon">＄</span><span>Вывод</span><span class="link-arrow">›</span></button>
-      <button onclick="openReferrals()"><span class="link-icon"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="10" cy="7" r="4"/><path d="M20 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg></span><span>Рефералы</span><span class="link-arrow">›</span></button>
+      <button onclick="showSection('Вывод')">
+        <span class="link-icon">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+        </span>
+        <span class="link-text"><b>Вывод</b><small>30, 50 и от 100</small></span>
+        <span class="link-arrow">›</span>
+      </button>
+      <button onclick="openReferrals()">
+        <span class="link-icon">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+        </span>
+        <span class="link-text"><b>Рефка</b><small>+3 за друга</small></span>
+        <span class="link-arrow">›</span>
+      </button>
     </section>
 
-
     <p id="notice">Добро пожаловать в MOROZWAY</p>
-    <footer class="footer"><small>YOUR STARS. YOUR WAY.</small></footer>
+    <footer class="footer"><small>YOUR STARS · YOUR WAY</small></footer>
   </main>
 
   <script src="static/script.js"></script>
   <script src="static/experience.js"></script>
-
-<script src="static/api-config.js"></script>
-<script src="static/api.js"></script>
+  <script src="static/api-config.js"></script>
+  <script src="static/api.js"></script>
 </body>
 </html>
