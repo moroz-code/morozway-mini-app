@@ -855,7 +855,7 @@
               options.querySelectorAll("button").forEach(item => item.disabled = false);
               return;
             }
-            if (result.error === "max_attempts_exceeded" || result.error === "captcha_expired") {
+            if (["max_attempts_exceeded", "captcha_expired", "token_already_used", "token_not_found"].includes(result.error)) {
               status.textContent = result.message || "Проверка истекла. Загружаем новую…";
               await loadMiniAppChallenge();
               return;
