@@ -705,9 +705,6 @@ async def main():
         await api_runner.cleanup()
 
 
-if __name__ == "__main__":
-    asyncio.run(main())
-
 
 @dp.message(Command("freezeuser"))
 async def freezeuser_cmd(message: Message):
@@ -767,3 +764,7 @@ async def unfreezeuser_cmd(message: Message):
         return
 
     await message.answer(f"☀️ Заморозка снята для пользователя {target_id}.")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
