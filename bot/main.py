@@ -1,0 +1,769 @@
+import asyncio
+import logging
+import os
+import random
+import secrets
+import time
+
+from dotenv import load_dotenv
+from aiogram import Bot, Dispatcher
+from aiogram.filters import CommandStart, Command
+from aiogram.filters.command import CommandObject
+from aiogram.types import (
+    Message, CallbackQuery, ChatJoinRequest,
+    WebAppInfo,
+    InlineKeyboardMarkup, InlineKeyboardButton
+)
+
+from bot.database import (
+    set_user_frozen,
+    init_db, register_user, activate_user,
+    set_captcha_passed, has_captcha_passed,
+    set_app_setting, get_app_setting,
+    is_user_blocked, block_user, unblock_user, get_user_brief
+)
+from bot.subscriptions import (
+    get_required_chats,
+    get_all_required_chats,
+    add_required_chat,
+    remove_required_chat,
+    set_chat_active,
+    check_user_subscriptions
+)
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
+
+load_dotenv()
+
+BOT_TOKEN = os.getenv("BOT_TOKEN")
+ADMIN_ID = int(os.getenv("ADMIN_ID", "0"))
+
+if not BOT_TOKEN:
+    raise RuntimeError("BOT_TOKEN не найден в .env")
+
+bot = Bot(token=BOT_TOKEN)
+dp = Dispatcher()
+
+from bot.admin_panel import admin_router
+from bot.tasks_admin import tasks_admin_router
+from bot.api import start_api
+
+dp.include_router(admin_router)
+dp.include_router(tasks_admin_router)
+
+MINI_APP_URL = "https://moroz-code.github.io/morozway-mini-app/"
+
+EMOJIS = ["🍀", "⭐", "🔥", "🌙", "🎁", "💎", "🍎", "🚀"]
+
+captcha_sessions = {}
+
+
+def is_admin(message: Message):
+    return bool(message.from_user and message.from_user.id == ADMIN_ID)
+
+
+def captcha_keyboard(challenge_id, answer):
+    options = random.sample([emoji for emoji in EMOJIS if emoji != answer], 4)
+    correct = random.randrange(5)
+    options.insert(correct, answer)
+
+    buttons = [
+        InlineKeyboardButton(
+            text=emoji,
+            callback_data=f"cap:{challenge_id}:{index}"
+        )
+        for index, emoji in enumerate(options)
+    ]
+
+    return InlineKeyboardMarkup(
+        inline_keyboard=[buttons[:3], buttons[3:]]
+    ), correct
+
+
+verified_users = set()
+
+
+async def send_captcha(chat_id: int, user_id: int):
+    answer = random.choice(EMOJIS)
+    challenge_id = secrets.token_hex(5)
+
+    keyboard, correct_index = captcha_keyboard(challenge_id, answer)
+
+    captcha_sessions[user_id] = {
+        "id": challenge_id,
+        "answer": answer,
+        "correct_index": correct_index,
+        "expires": time.monotonic() + 120
+    }
+
+    await bot.send_message(
+        chat_id,
+        "🤖 Проверка на бота\n\n"
+        f"Найди и нажми на эмодзи: {answer}\n\n"
+        "На выполнение есть 2 минуты.",
+        reply_markup=keyboard
+    )
+
+
+async def join_channel_ready():
+    link = await get_app_setting("join_link")
+    if not link:
+        return True
+    chats = await get_required_chats()
+    return any(chat[2] == link for chat in chats)
+
+
+async def show_access(chat_id: int, user_id: int):
+    if await is_user_blocked(user_id):
+        await bot.send_message(
+            chat_id,
+            "🚫 Ваш аккаунт заблокирован.\n"
+            "Если считаете, что это ошибка — напишите в поддержку: /support"
+        )
+        return
+
+    if not await join_channel_ready():
+        title = await get_app_setting("join_title") or "Обязательный канал"
+        link = await get_app_setting("join_link")
+        keyboard = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text=f"📢 Подать заявку: {title}", url=link)],
+            [InlineKeyboardButton(text="🔄 Проверить подписку", callback_data="check_subscriptions")]
+        ])
+        await bot.send_message(
+            chat_id,
+            "⏳ Подай заявку на вступление в обязательный канал. "
+            "После одобрения нажми «Проверить подписку».",
+            reply_markup=keyboard
+        )
+        return
+
+    missing = await check_user_subscriptions(bot, user_id)
+
+    if missing:
+        buttons = [
+            [InlineKeyboardButton(text=f"📢 {title}", url=link)]
+            for title, link in missing
+        ]
+        buttons.append([
+            InlineKeyboardButton(
+                text="🔄 Проверить подписку",
+                callback_data="check_subscriptions"
+            )
+        ])
+
+        await bot.send_message(
+            chat_id,
+            "⭐ Для доступа к Free Stars подпишись на все каналы и группы:",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons)
+        )
+        return
+
+    await activate_user(user_id)
+    await set_captcha_passed(user_id, False)
+    verified_users.discard(user_id)
+
+    keyboard = InlineKeyboardMarkup(
+        inline_keyboard=[[
+            InlineKeyboardButton(
+                text="⭐ Открыть Free Stars",
+                web_app=WebAppInfo(url=MINI_APP_URL)
+            )
+        ]]
+    )
+
+    await bot.send_message(
+        chat_id,
+        "✅ Проверка пройдена!\n\n"
+        "⭐ Добро пожаловать в Free Stars!\n\n"
+        "Выполняй задания, приглашай друзей и получай Telegram Stars.",
+        reply_markup=keyboard
+    )
+
+
+@dp.message(CommandStart())
+async def start(message: Message, command: CommandObject):
+    user = message.from_user
+    referral_code = None
+
+    if command.args and command.args.startswith("ref_"):
+        referral_code = command.args[4:]
+
+    # Блокировка: заблокированный пользователь не получает доступ.
+    if await is_user_blocked(user.id):
+        await message.answer(
+            "🚫 Ваш аккаунт заблокирован.\n"
+            "Если считаете, что это ошибка — напишите в поддержку: /support"
+        )
+        return
+
+    result = await register_user(
+        user.id,
+        user.username,
+        user.first_name,
+        referral_code
+    )
+
+    if result["is_activated"]:
+        await show_access(message.chat.id, user.id)
+        return
+
+    if await has_captcha_passed(user.id):
+        verified_users.add(user.id)
+        await show_access(message.chat.id, user.id)
+        return
+
+    await send_captcha(message.chat.id, user.id)
+
+
+@dp.callback_query(lambda query: query.data and query.data.startswith("cap:"))
+async def captcha_callback(query: CallbackQuery):
+    user_id = query.from_user.id
+    session = captcha_sessions.get(user_id)
+    parts = query.data.split(":")
+
+    if len(parts) != 3 or not session or parts[1] != session["id"]:
+        await query.answer("Эта проверка уже недействительна.", show_alert=True)
+        return
+
+    if time.monotonic() > session["expires"]:
+        captcha_sessions.pop(user_id, None)
+        await query.answer(
+            "Время истекло. Запроси новую проверку командой /start.",
+            show_alert=True
+        )
+        return
+
+    try:
+        selected = int(parts[2])
+    except ValueError:
+        await query.answer("Некорректный ответ.")
+        return
+
+    if selected != session["correct_index"]:
+        captcha_sessions.pop(user_id, None)
+        await query.answer("Неверно. Попробуй ещё раз.", show_alert=True)
+        await send_captcha(query.message.chat.id, user_id)
+        return
+
+    captcha_sessions.pop(user_id, None)
+    await set_captcha_passed(user_id, True)
+    verified_users.add(user_id)
+
+    await query.answer("Проверка пройдена!")
+    await query.message.edit_text("✅ CAPTCHA пройдена. Проверяем подписки...")
+    await show_access(query.message.chat.id, user_id)
+
+
+@dp.callback_query(lambda query: query.data == "check_subscriptions")
+async def check_subscriptions_callback(query: CallbackQuery):
+    user_id = query.from_user.id
+
+    if await is_user_blocked(user_id):
+        await query.answer("Ваш аккаунт заблокирован.", show_alert=True)
+        return
+
+    if user_id not in verified_users:
+        if await has_captcha_passed(user_id):
+            verified_users.add(user_id)
+        else:
+            await query.answer(
+                "Сначала пройди проверку на бота командой /start.",
+                show_alert=True
+            )
+            return
+
+    if not await join_channel_ready():
+        await query.answer(
+            "Канал ещё не зарегистрирован. Подай заявку и дождись её обработки.",
+            show_alert=True
+        )
+        return
+
+    missing = await check_user_subscriptions(bot, user_id)
+
+    if missing:
+        await query.answer(
+            "Ты ещё не подписался на все каналы и группы.",
+            show_alert=True
+        )
+        return
+
+    await activate_user(user_id)
+    await set_captcha_passed(user_id, False)
+    verified_users.discard(user_id)
+
+    await query.message.edit_text(
+        "✅ Подписка проверена! Теперь можешь открыть Free Stars.",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(
+                text="⭐ Открыть Free Stars",
+                web_app=WebAppInfo(url=MINI_APP_URL)
+            )
+        ]])
+    )
+    await query.answer()
+
+
+@dp.message(Command("setjoinlink"))
+async def setjoinlink(message: Message):
+    if not is_admin(message):
+        return
+
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) != 2 or "|" not in parts[1]:
+        await message.answer(
+            "Формат:\n/setjoinlink Название | Ссылка-приглашение"
+        )
+        return
+
+    title, link = [part.strip() for part in parts[1].split("|", 1)]
+    if not title or not link.startswith(("https://t.me/", "https://telegram.me/")):
+        await message.answer("Проверь название и ссылку.")
+        return
+
+    await set_app_setting("join_title", title)
+    await set_app_setting("join_link", link)
+    await message.answer(
+        "✅ Ссылка для заявок сохранена.\n"
+        "Теперь добавь бота администратором канала с правом приглашать пользователей."
+    )
+
+
+@dp.chat_join_request()
+async def handle_join_request(request: ChatJoinRequest):
+    saved_link = await get_app_setting("join_link")
+    title = await get_app_setting("join_title")
+
+    if not saved_link or not request.invite_link:
+        return
+
+    if request.invite_link.invite_link != saved_link:
+        return
+
+    chat = request.chat
+    if chat.type not in ("channel", "group", "supergroup"):
+        return
+
+    await add_required_chat(
+        chat.id,
+        title or chat.title or "Обязательный канал",
+        saved_link,
+        chat.type
+    )
+    logger.info(
+        "Канал для заявок сохранён: chat_id=%s user_id=%s",
+        chat.id, request.from_user.id
+    )
+
+
+@dp.message(Command("setjoinchat"))
+async def setjoinchat(message: Message):
+    if not is_admin(message):
+        return
+
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) != 2:
+        await message.answer("Формат: /setjoinchat ID")
+        return
+
+    try:
+        chat_id = int(parts[1].strip())
+    except ValueError:
+        await message.answer("ID должен быть числом.")
+        return
+
+    link = await get_app_setting("join_link")
+    title = await get_app_setting("join_title")
+    if not link:
+        await message.answer("Сначала задай ссылку командой /setjoinlink.")
+        return
+
+    try:
+        chat = await bot.get_chat(chat_id)
+    except Exception:
+        await message.answer(
+            "Не удалось найти канал или группу. Проверь ID и права бота."
+        )
+        return
+
+    if chat.type not in ("channel", "group", "supergroup"):
+        await message.answer("Этот ID не принадлежит каналу или группе.")
+        return
+
+    await add_required_chat(
+        chat.id,
+        title or chat.title or "Обязательный канал",
+        link,
+        chat.type
+    )
+    await message.answer(
+        f"✅ Чат добавлен в обязательные подписки.\n"
+        f"Название: {chat.title or title}\n"
+        f"ID: {chat.id}\n"
+        "Теперь бот сможет проверять членство пользователей."
+    )
+
+
+@dp.message(Command("channels"))
+async def channels(message: Message):
+    if not is_admin(message):
+        return
+
+    chats = await get_all_required_chats()
+
+    if not chats:
+        await message.answer("Список обязательных каналов и групп пуст.")
+        return
+
+    lines = ["📋 Обязательные подписки:\n"]
+
+    for chat_id, title, invite_link, chat_type, is_active in chats:
+        status = "🟢 Включена" if is_active else "🔴 Выключена"
+        lines.append(
+            f"{title}\nID: {chat_id}\nТип: {chat_type}\nСтатус: {status}\n"
+        )
+
+    await message.answer("\n".join(lines))
+
+
+@dp.message(Command("addchannel"))
+async def addchannel(message: Message):
+    if not is_admin(message):
+        return
+
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) < 2:
+        await message.answer(
+            "Формат:\n/addchannel ID | Название | Ссылка | channel/group"
+        )
+        return
+
+    values = [part.strip() for part in parts[1].split("|")]
+    if len(values) not in (3, 4):
+        await message.answer(
+            "Формат:\n/addchannel ID | Название | Ссылка | channel/group"
+        )
+        return
+
+    try:
+        chat_id = int(values[0])
+    except ValueError:
+        await message.answer("ID чата должен быть числом.")
+        return
+
+    title, invite_link = values[1], values[2]
+    chat_type = values[3].lower() if len(values) == 4 else "channel"
+
+    if chat_type not in ("channel", "group", "supergroup"):
+        await message.answer("Тип должен быть channel, group или supergroup.")
+        return
+
+    if not title or not invite_link.startswith(("https://t.me/", "https://telegram.me/")):
+        await message.answer("Проверь название и ссылку.")
+        return
+
+    try:
+        chat = await bot.get_chat(chat_id)
+    except Exception as e:
+        await message.answer(
+            f"❌ Не удалось получить доступ к чату через Telegram.\nПричина: {e}\n"
+            "Проверь ID и добавь бота в чат."
+        )
+        return
+
+    if chat.type != chat_type:
+        await message.answer(
+            f"❌ Тип чата не совпадает. Telegram определил тип: {chat.type}"
+        )
+        return
+
+    await add_required_chat(chat_id, title, invite_link, chat_type)
+    await message.answer(
+        f"✅ Добавлено: {title}\nID: {chat_id}\nТип: {chat_type}\n"
+        "Теперь добавь бота администратором, чтобы он мог проверять подписки."
+    )
+
+
+@dp.message(Command("removechannel"))
+async def removechannel(message: Message):
+    if not is_admin(message):
+        return
+
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) != 2:
+        await message.answer("Формат: /removechannel ID")
+        return
+
+    try:
+        chat_id = int(parts[1].strip())
+    except ValueError:
+        await message.answer("ID должен быть числом.")
+        return
+
+    await remove_required_chat(chat_id)
+    await message.answer(f"🗑 Подписка с ID {chat_id} удалена.")
+
+
+@dp.message(Command("togglechannel"))
+async def togglechannel(message: Message):
+    if not is_admin(message):
+        return
+
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) != 2:
+        await message.answer("Формат: /togglechannel ID")
+        return
+
+    try:
+        chat_id = int(parts[1].strip())
+    except ValueError:
+        await message.answer("ID должен быть числом.")
+        return
+
+    chats = await get_all_required_chats()
+    current = next((chat for chat in chats if chat[0] == chat_id), None)
+
+    if current is None:
+        await message.answer("Чат с таким ID не найден.")
+        return
+
+    new_status = not bool(current[4])
+    await set_chat_active(chat_id, new_status)
+
+    status = "🟢 Подписка включена" if new_status else "🔴 Подписка выключена"
+    await message.answer(f"{status}: {current[1]}")
+
+
+
+MAX_SUPPORT_LEN = 1500
+MAX_REPLY_LEN = 3000
+
+
+@dp.message(Command("support"))
+async def support_cmd(message: Message):
+    """Пользователь отправляет обращение в поддержку."""
+    user = message.from_user
+    if not user:
+        return
+
+    if await is_user_blocked(user.id):
+        await message.answer("🚫 Ваш аккаунт заблокирован.")
+        return
+
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) < 2 or not parts[1].strip():
+        await message.answer(
+            "Напишите обращение после команды:\n"
+            "/support Текст вашего обращения\n\n"
+            f"Максимум {MAX_SUPPORT_LEN} символов."
+        )
+        return
+
+    text_body = parts[1].strip()
+    if len(text_body) > MAX_SUPPORT_LEN:
+        await message.answer(
+            f"Слишком длинное сообщение. Сократите до {MAX_SUPPORT_LEN} символов."
+        )
+        return
+
+    uname = f"@{user.username}" if user.username else "не указан"
+    admin_text = (
+        "🆘 НОВОЕ ОБРАЩЕНИЕ В ПОДДЕРЖКУ\n\n"
+        f"👤 Имя: {user.first_name or '—'}\n"
+        f"🔗 Username: {uname}\n"
+        f"🆔 Telegram ID: {user.id}\n\n"
+        f"💬 Сообщение:\n{text_body}\n\n"
+        f"Ответить: /reply {user.id} ваш текст"
+    )
+
+    try:
+        await bot.send_message(ADMIN_ID, admin_text)
+        await message.answer(
+            "✅ Ваше обращение отправлено в поддержку.\n"
+            "Ожидайте ответа."
+        )
+    except Exception as e:
+        logger.exception("Не удалось доставить обращение в поддержку: %s", e)
+        await message.answer(
+            "⚠️ Не удалось доставить обращение. Попробуйте позже."
+        )
+
+
+@dp.message(Command("reply"))
+async def reply_cmd(message: Message):
+    """Админ отвечает пользователю: /reply TELEGRAM_ID текст"""
+    if not is_admin(message):
+        return
+
+    parts = (message.text or "").split(maxsplit=2)
+    if len(parts) < 3:
+        await message.answer("Формат: /reply TELEGRAM_ID текст ответа")
+        return
+
+    try:
+        target_id = int(parts[1].strip())
+    except ValueError:
+        await message.answer("TELEGRAM_ID должен быть числом.")
+        return
+
+    reply_text = parts[2].strip()
+    if not reply_text:
+        await message.answer("Текст ответа не может быть пустым.")
+        return
+    if len(reply_text) > MAX_REPLY_LEN:
+        await message.answer(
+            f"Слишком длинный ответ. Максимум {MAX_REPLY_LEN} символов."
+        )
+        return
+
+    try:
+        await bot.send_message(
+            target_id,
+            f"💬 Ответ поддержки:\n\n{reply_text}"
+        )
+        await message.answer(f"✅ Ответ отправлен пользователю {target_id}")
+    except Exception as e:
+        logger.exception(
+            "Не удалось отправить ответ пользователю %s: %s", target_id, e
+        )
+        await message.answer(
+            f"❌ Не удалось доставить сообщение пользователю {target_id}.\n"
+            f"Причина: {type(e).__name__}"
+        )
+
+
+@dp.message(Command("blockuser"))
+async def blockuser_cmd(message: Message):
+    if not is_admin(message):
+        return
+
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) != 2:
+        await message.answer("Формат: /blockuser TELEGRAM_ID")
+        return
+
+    try:
+        target_id = int(parts[1].strip())
+    except ValueError:
+        await message.answer("TELEGRAM_ID должен быть числом.")
+        return
+
+    if target_id == ADMIN_ID:
+        await message.answer("Нельзя заблокировать администратора.")
+        return
+
+    ok = await block_user(target_id)
+    if not ok:
+        await message.answer(f"Пользователь {target_id} не найден в базе.")
+        return
+
+    brief = await get_user_brief(target_id)
+    uname = f"@{brief['username']}" if brief and brief.get("username") else "—"
+    await message.answer(
+        f"🚫 Пользователь заблокирован.\n"
+        f"ID: {target_id}\n"
+        f"Username: {uname}\n"
+        f"Имя: {(brief or {}).get('first_name') or '—'}"
+    )
+
+
+@dp.message(Command("unblockuser"))
+async def unblockuser_cmd(message: Message):
+    if not is_admin(message):
+        return
+
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) != 2:
+        await message.answer("Формат: /unblockuser TELEGRAM_ID")
+        return
+
+    try:
+        target_id = int(parts[1].strip())
+    except ValueError:
+        await message.answer("TELEGRAM_ID должен быть числом.")
+        return
+
+    ok = await unblock_user(target_id)
+    if not ok:
+        await message.answer(f"Пользователь {target_id} не найден в базе.")
+        return
+
+    await message.answer(f"✅ Пользователь {target_id} разблокирован.")
+
+
+
+async def main():
+    await init_db()
+    from bot.extended_db import init_extra_db
+    await init_extra_db()
+    api_runner = await start_api(bot)
+    print("Free Stars запущен!")
+    try:
+        await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
+    finally:
+        await api_runner.cleanup()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+
+
+@dp.message(Command("freezeuser"))
+async def freezeuser_cmd(message: Message):
+    if not is_admin(message):
+        return
+
+    raw_args = (message.text or "").split(maxsplit=2)
+    if len(raw_args) < 2:
+        await message.answer("Формат: /freezeuser TELEGRAM_ID [причина]")
+        return
+
+    try:
+        target_id = int(raw_args[1].strip())
+    except ValueError:
+        await message.answer("TELEGRAM_ID должен быть числом.")
+        return
+
+    if target_id == ADMIN_ID:
+        await message.answer("Нельзя заморозить администратора.")
+        return
+
+    reason = raw_args[2].strip() if len(raw_args) == 3 and raw_args[2].strip() else "Заморозка администратором"
+    ok = await set_user_frozen(target_id, True, reason)
+    if not ok:
+        await message.answer(f"Пользователь {target_id} не найден в базе.")
+        return
+
+    brief = await get_user_brief(target_id)
+    uname = f"@{brief['username']}" if brief and brief.get("username") else "—"
+    await message.answer(
+        f"❄️ Аккаунт заморожен (доступны только вход и просмотр).\n"
+        f"ID: {target_id}\n"
+        f"Username: {uname}\n"
+        f"Причина: {reason}"
+    )
+
+
+@dp.message(Command("unfreezeuser"))
+async def unfreezeuser_cmd(message: Message):
+    if not is_admin(message):
+        return
+
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) != 2:
+        await message.answer("Формат: /unfreezeuser TELEGRAM_ID")
+        return
+
+    try:
+        target_id = int(parts[1].strip())
+    except ValueError:
+        await message.answer("TELEGRAM_ID должен быть числом.")
+        return
+
+    ok = await set_user_frozen(target_id, False)
+    if not ok:
+        await message.answer(f"Пользователь {target_id} не найден в базе.")
+        return
+
+    await message.answer(f"☀️ Заморозка снята для пользователя {target_id}.")

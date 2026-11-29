@@ -1,0 +1,121 @@
+from datetime import datetime, timezone
+
+import aiosqlite
+import logging
+
+logger = logging.getLogger(__name__)
+from bot.database import DB_PATH
+
+
+async def add_required_chat(chat_id, title, invite_link, chat_type="channel"):
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("""
+            INSERT INTO required_chats
+            (chat_id, title, invite_link, chat_type, is_active, created_at)
+            VALUES (?, ?, ?, ?, 1, ?)
+            ON CONFLICT(chat_id) DO UPDATE SET
+                title = excluded.title,
+                invite_link = excluded.invite_link,
+                chat_type = excluded.chat_type,
+                is_active = 1
+        """, (
+            chat_id,
+            title,
+            invite_link,
+            chat_type,
+            datetime.now(timezone.utc).isoformat()
+        ))
+        await db.commit()
+
+
+async def remove_required_chat(chat_id):
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "DELETE FROM required_chats WHERE chat_id = ?",
+            (chat_id,)
+        )
+        await db.commit()
+
+
+async def set_chat_active(chat_id, active):
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "UPDATE required_chats SET is_active = ? WHERE chat_id = ?",
+            (1 if active else 0, chat_id)
+        )
+        await db.commit()
+
+
+async def get_required_chats():
+    async with aiosqlite.connect(DB_PATH) as db:
+        cursor = await db.execute("""
+            SELECT chat_id, title, invite_link, chat_type
+            FROM required_chats
+            WHERE is_active = 1
+            ORDER BY id
+        """)
+        return await cursor.fetchall()
+
+
+async def get_all_required_chats():
+    async with aiosqlite.connect(DB_PATH) as db:
+        cursor = await db.execute("""
+            SELECT chat_id, title, invite_link, chat_type, is_active
+            FROM required_chats
+            ORDER BY id
+        """)
+        return await cursor.fetchall()
+
+
+async def check_user_subscriptions(bot, user_id):
+    chats = await get_required_chats()
+    missing = []
+
+    for chat_id, title, invite_link, chat_type in chats:
+        try:
+            member = await bot.get_chat_member(chat_id, user_id)
+            if member.status not in ("member", "administrator", "creator"):
+                if not getattr(member, "is_member", False):
+                    missing.append((title, invite_link))
+        except Exception:
+            logger.exception(
+                "Не удалось проверить подписку: user_id=%s chat_id=%s",
+                user_id, chat_id
+            )
+            missing.append((title, invite_link))
+
+    return missing
+
+async def inspect_user_subscriptions(bot, user_id: int) -> dict:
+    chats = await get_required_chats()
+    missing = []
+    errors = []
+    statuses = {}
+    allowed_statuses = {"member", "administrator", "creator"}
+
+    for chat_id, title, invite_link, chat_type in chats:
+        try:
+            member = await bot.get_chat_member(chat_id, user_id)
+            status_val = str(getattr(member, "status", "")).lower()
+            is_member_flag = bool(getattr(member, "is_member", False))
+            statuses[chat_id] = status_val
+            subscribed = status_val in allowed_statuses or (
+                status_val == "restricted" and is_member_flag
+            )
+            if not subscribed:
+                missing.append((title, invite_link))
+        except Exception as exc:
+            logger.exception(
+                "Ошибка проверки подписки: user_id=%s chat_id=%s",
+                user_id,
+                chat_id,
+            )
+            statuses[chat_id] = "error"
+            errors.append({"chat_id": chat_id, "title": title, "error": type(exc).__name__})
+            missing.append((title, invite_link))
+
+    return {
+        "missing": missing,
+        "errors": errors,
+        "statuses": statuses,
+    }

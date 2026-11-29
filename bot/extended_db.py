@@ -1,0 +1,641 @@
+import hashlib
+import os
+import re
+from datetime import datetime, timezone
+from pathlib import Path
+import aiosqlite
+
+from bot.database import DB_PATH
+
+SUBMISSIONS_DIR = Path(DB_PATH).resolve().parent / "submissions"
+
+
+def _safe_filename(name: str, index: int) -> str:
+    base = os.path.basename(name or f"proof_{index + 1}.jpg")
+    cleaned = re.sub(r"[^A-Za-z0-9._-]", "_", base).strip("._")
+    return cleaned[:80] or f"proof_{index + 1}.jpg"
+
+
+async def init_extra_db():
+    os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
+    SUBMISSIONS_DIR.mkdir(parents=True, exist_ok=True)
+
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("PRAGMA foreign_keys = ON")
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS task_submissions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                telegram_id INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                created_at TEXT NOT NULL,
+                reviewed_at TEXT,
+                reviewed_by INTEGER,
+                task_id INTEGER,
+                task_reward INTEGER,
+                task_title TEXT,
+                comment_text TEXT,
+                rejection_reason TEXT,
+                notified_at TEXT,
+                screenshots_count INTEGER NOT NULL DEFAULT 0
+            )
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS tasks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                comment_text TEXT NOT NULL DEFAULT '',
+                reward INTEGER NOT NULL DEFAULT 2,
+                required_screenshots INTEGER NOT NULL DEFAULT 10,
+                max_completions INTEGER NOT NULL DEFAULT 0,
+                per_user_limit INTEGER NOT NULL DEFAULT 1,
+                is_active INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+        """)
+        tcols = await (await db.execute("PRAGMA table_info(tasks)")).fetchall()
+        tcol_names = [c[1] for c in tcols]
+        if "max_completions" not in tcol_names:
+            await db.execute("ALTER TABLE tasks ADD COLUMN max_completions INTEGER NOT NULL DEFAULT 0")
+        if "per_user_limit" not in tcol_names:
+            await db.execute("ALTER TABLE tasks ADD COLUMN per_user_limit INTEGER NOT NULL DEFAULT 1")
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS submission_files (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                submission_id INTEGER NOT NULL,
+                telegram_id INTEGER NOT NULL,
+                filename TEXT NOT NULL,
+                file_path TEXT NOT NULL,
+                sha256_hash TEXT NOT NULL,
+                file_size INTEGER NOT NULL,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (submission_id) REFERENCES task_submissions(id)
+            )
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS submission_image_hashes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                sha256_hash TEXT NOT NULL,
+                submission_id INTEGER NOT NULL,
+                telegram_id INTEGER NOT NULL,
+                task_id INTEGER,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (submission_id) REFERENCES task_submissions(id)
+            )
+        """)
+
+        cur = await db.execute("PRAGMA table_info(task_submissions)")
+        columns = {row[1] for row in await cur.fetchall()}
+
+        migrations = (
+            ("task_id", "INTEGER"),
+            ("task_reward", "INTEGER"),
+            ("task_title", "TEXT"),
+            ("comment_text", "TEXT"),
+            ("rejection_reason", "TEXT"),
+            ("notified_at", "TEXT"),
+            ("screenshots_count", "INTEGER NOT NULL DEFAULT 0"),
+        )
+        for name, definition in migrations:
+            if name not in columns:
+                await db.execute(
+                    f"ALTER TABLE task_submissions ADD COLUMN {name} {definition}"
+                )
+
+        sf_cols = {row[1] for row in await (await db.execute("PRAGMA table_info(submission_files)")).fetchall()}
+        for name, definition in (
+            ("submission_id", "INTEGER NOT NULL DEFAULT 0"),
+            ("telegram_id", "INTEGER NOT NULL DEFAULT 0"),
+            ("filename", "TEXT NOT NULL DEFAULT ''"),
+            ("file_path", "TEXT NOT NULL DEFAULT ''"),
+            ("sha256_hash", "TEXT NOT NULL DEFAULT ''"),
+            ("file_size", "INTEGER NOT NULL DEFAULT 0"),
+            ("created_at", "TEXT NOT NULL DEFAULT ''"),
+        ):
+            if name not in sf_cols:
+                await db.execute(f"ALTER TABLE submission_files ADD COLUMN {name} {definition}")
+
+        sih_cols = {row[1] for row in await (await db.execute("PRAGMA table_info(submission_image_hashes)")).fetchall()}
+        for name, definition in (
+            ("sha256_hash", "TEXT NOT NULL DEFAULT ''"),
+            ("submission_id", "INTEGER NOT NULL DEFAULT 0"),
+            ("telegram_id", "INTEGER NOT NULL DEFAULT 0"),
+            ("task_id", "INTEGER"),
+            ("created_at", "TEXT NOT NULL DEFAULT ''"),
+        ):
+            if name not in sih_cols:
+                await db.execute(f"ALTER TABLE submission_image_hashes ADD COLUMN {name} {definition}")
+        if "image_hash" in sih_cols:
+            await db.execute("UPDATE submission_image_hashes SET sha256_hash = COALESCE(image_hash, '') WHERE sha256_hash = ''")
+        elif "file_hash" in sih_cols:
+            await db.execute("UPDATE submission_image_hashes SET sha256_hash = COALESCE(file_hash, '') WHERE sha256_hash = ''")
+
+        await db.execute("""
+            CREATE INDEX IF NOT EXISTS idx_submissions_status
+            ON task_submissions(status)
+        """)
+        await db.execute("""
+            CREATE INDEX IF NOT EXISTS idx_submission_files_sid
+            ON submission_files(submission_id)
+        """)
+        await db.execute("""
+            CREATE INDEX IF NOT EXISTS idx_submission_hashes_hash
+            ON submission_image_hashes(sha256_hash)
+        """)
+        await db.commit()
+
+
+async def get_user_active(user_id):
+    """Пользователь активен только если активирован и не заблокирован."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "SELECT is_activated, COALESCE(is_blocked, 0) FROM users WHERE telegram_id=?",
+            (user_id,)
+        )
+        row = await cur.fetchone()
+        if not row:
+            return False
+        is_activated, is_blocked = row
+        return bool(is_activated) and not bool(is_blocked)
+
+
+async def create_submission(user_id, task_id=None, comment_text=None, screenshots=None):
+    """Создаёт заявку на проверку и при наличии сохраняет скриншоты и их хэши."""
+    screenshots = list(screenshots or [])
+    cleaned_comment = (comment_text or "").strip() or None
+    now = datetime.now(timezone.utc).isoformat()
+
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("PRAGMA foreign_keys = ON")
+        await db.execute("BEGIN IMMEDIATE")
+
+        cur = await db.execute(
+            "SELECT id FROM task_submissions WHERE telegram_id=? AND status='pending' LIMIT 1",
+            (user_id,)
+        )
+        if await cur.fetchone():
+            await db.rollback()
+            return None
+
+        task_reward = None
+        task_title = None
+        if task_id is not None:
+            cur = await db.execute(
+                "SELECT title, reward, is_active FROM tasks WHERE id=?",
+                (task_id,)
+            )
+            task = await cur.fetchone()
+            if not task or not task[2]:
+                await db.rollback()
+                return None
+            task_title, task_reward = task[0], task[1]
+
+        if task_id is not None:
+            tcur = await db.execute(
+                """
+                SELECT is_active, COALESCE(max_completions, 0), COALESCE(per_user_limit, 1)
+                FROM tasks WHERE id=?
+                """,
+                (task_id,),
+            )
+            trow = await tcur.fetchone()
+            if not trow:
+                await db.rollback()
+                raise ValueError("Task not found")
+            t_active, max_comp, per_u_lim = int(trow[0]), int(trow[1]), int(trow[2])
+            if not t_active:
+                await db.rollback()
+                raise ValueError("Task is inactive")
+            if per_u_lim > 0:
+                ucur = await db.execute(
+                    """
+                    SELECT COUNT(*) FROM task_submissions
+                    WHERE telegram_id=? AND task_id=? AND status IN ('pending', 'approved')
+                    """,
+                    (user_id, task_id),
+                )
+                ucnt = int((await ucur.fetchone())[0])
+                if ucnt >= per_u_lim:
+                    await db.rollback()
+                    raise ValueError("User task limit reached")
+            if max_comp > 0:
+                gcur = await db.execute(
+                    """
+                    SELECT COUNT(*) FROM task_submissions
+                    WHERE task_id=? AND status='approved'
+                    """,
+                    (task_id,),
+                )
+                gcnt = int((await gcur.fetchone())[0])
+                if gcnt >= max_comp:
+                    await db.rollback()
+                    raise ValueError("Global task limit reached")
+
+        cur = await db.execute("""
+            INSERT INTO task_submissions
+                (telegram_id, status, created_at, task_id, task_reward, task_title, comment_text, screenshots_count)
+            VALUES (?, 'pending', ?, ?, ?, ?, ?, ?)
+        """, (
+            user_id,
+            now,
+            task_id,
+            task_reward,
+            task_title,
+            cleaned_comment,
+            len(screenshots),
+        ))
+        sid = cur.lastrowid
+
+        if screenshots:
+            sub_dir = SUBMISSIONS_DIR / str(sid)
+            sub_dir.mkdir(parents=True, exist_ok=True)
+            for idx, (orig_name, payload) in enumerate(screenshots):
+                digest = hashlib.sha256(payload).hexdigest()
+                safe_name = _safe_filename(orig_name, idx)
+                file_path = sub_dir / f"{idx + 1}_{digest[:12]}_{safe_name}"
+                file_path.write_bytes(payload)
+
+                await db.execute("""
+                    INSERT INTO submission_files
+                        (submission_id, telegram_id, filename, file_path, sha256_hash, file_size, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                """, (
+                    sid,
+                    user_id,
+                    safe_name,
+                    str(file_path),
+                    digest,
+                    len(payload),
+                    now,
+                ))
+                await db.execute("""
+                    INSERT INTO submission_image_hashes
+                        (sha256_hash, submission_id, telegram_id, task_id, created_at)
+                    VALUES (?, ?, ?, ?, ?)
+                """, (
+                    digest,
+                    sid,
+                    user_id,
+                    task_id,
+                    now,
+                ))
+
+        await db.commit()
+        return sid
+
+
+async def mark_submission_failed(sid):
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "UPDATE task_submissions SET status='delivery_failed' WHERE id=? AND status='pending'",
+            (sid,)
+        )
+        await db.commit()
+
+
+async def get_pending_submissions(limit=10):
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute("""
+            SELECT id, telegram_id, created_at
+            FROM task_submissions
+            WHERE status='pending'
+            ORDER BY id ASC LIMIT ?
+        """, (limit,))
+        return await cur.fetchall()
+
+
+async def get_submission_details(sid: int):
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute("""
+            SELECT id, telegram_id, status, created_at, reviewed_at, reviewed_by,
+                   task_id, task_reward, task_title, comment_text, rejection_reason,
+                   notified_at, screenshots_count
+            FROM task_submissions
+            WHERE id=?
+        """, (sid,))
+        row = await cur.fetchone()
+        if not row:
+            return None
+
+        fcur = await db.execute("""
+            SELECT id, filename, file_path, sha256_hash, file_size, created_at
+            FROM submission_files
+            WHERE submission_id=?
+            ORDER BY id ASC
+        """, (sid,))
+        files = await fcur.fetchall()
+
+        return {
+            "id": row[0],
+            "telegram_id": row[1],
+            "status": row[2],
+            "created_at": row[3],
+            "reviewed_at": row[4],
+            "reviewed_by": row[5],
+            "task_id": row[6],
+            "task_reward": row[7],
+            "task_title": row[8],
+            "comment_text": row[9],
+            "rejection_reason": row[10],
+            "notified_at": row[11],
+            "screenshots_count": row[12],
+            "files": [
+                {
+                    "id": f[0],
+                    "filename": f[1],
+                    "file_path": f[2],
+                    "sha256_hash": f[3],
+                    "file_size": f[4],
+                    "created_at": f[5],
+                }
+                for f in files
+            ],
+        }
+
+
+async def review_submission(sid, admin_id, approve, rejection_reason=None):
+    reason = None
+    if not approve and rejection_reason:
+        reason = str(rejection_reason).strip()[:500] or None
+
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("PRAGMA foreign_keys=ON")
+        await db.execute("BEGIN IMMEDIATE")
+        cur = await db.execute(
+            "SELECT telegram_id, status, task_reward, task_title FROM task_submissions WHERE id=?",
+            (sid,)
+        )
+        row = await cur.fetchone()
+        if not row:
+            await db.rollback()
+            return "not_found"
+
+        user_id, status, saved_reward, saved_title = row
+        if status != "pending":
+            await db.rollback()
+            return "already_reviewed"
+
+        new_status = "approved" if approve else "rejected"
+        await db.execute("""
+            UPDATE task_submissions
+            SET status=?, reviewed_at=?, reviewed_by=?, rejection_reason=?
+            WHERE id=? AND status='pending'
+        """, (new_status, datetime.now(timezone.utc).isoformat(), admin_id, reason, sid))
+
+        if approve:
+            if saved_reward is not None:
+                reward = max(0, min(1000, int(saved_reward)))
+            else:
+                cur = await db.execute(
+                    "SELECT value FROM app_settings WHERE key='comment_reward'"
+                )
+                setting = await cur.fetchone()
+                try:
+                    reward = max(0, min(1000, int(setting[0]))) if setting else 2
+                except (ValueError, TypeError):
+                    reward = 2
+
+            description = (
+                f"Награда за задание: {saved_title}"
+                if saved_title else "Награда за проверенное задание"
+            )
+
+            cur = await db.execute("""
+                INSERT OR IGNORE INTO transactions
+                (telegram_id, amount, operation, description, operation_key, created_at)
+                VALUES (?, ?, 'task', ?, ?, ?)
+            """, (
+                user_id,
+                reward,
+                description,
+                f"task_submission:{sid}",
+                datetime.now(timezone.utc).isoformat(),
+            ))
+            if cur.rowcount == 1:
+                await db.execute(
+                    "UPDATE users SET balance=balance+? WHERE telegram_id=?",
+                    (reward, user_id)
+                )
+
+        await db.commit()
+        return new_status
+
+
+async def notify_submission_review(bot, sid: int) -> bool:
+    """Отправляет пользователю уведомление о результате проверки заявки один раз."""
+    if not bot:
+        return False
+
+    details = await get_submission_details(sid)
+    if not details or details["notified_at"]:
+        return False
+    if details["status"] not in ("approved", "rejected"):
+        return False
+
+    user_id = details["telegram_id"]
+    task_label = details["task_title"] or f"задание #{details['task_id'] or sid}"
+
+    if details["status"] == "approved":
+        reward = details["task_reward"] if details["task_reward"] is not None else 0
+        text = (
+            f"✅ Заявка #{sid} одобрена!\n\n"
+            f"Задание: {task_label}\n"
+            f"Начислено: +{reward} ⭐"
+        )
+    else:
+        reason_line = (
+            f"\nПричина: {details['rejection_reason']}"
+            if details["rejection_reason"] else ""
+        )
+        text = (
+            f"❌ Заявка #{sid} отклонена.\n\n"
+            f"Задание: {task_label}{reason_line}\n"
+            f"Вы можете исправить недочёты и отправить заявку повторно."
+        )
+
+    await bot.send_message(user_id, text)
+
+    now = datetime.now(timezone.utc).isoformat()
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "UPDATE task_submissions SET notified_at=? WHERE id=? AND notified_at IS NULL",
+            (now, sid)
+        )
+        await db.commit()
+    return True
+
+
+async def get_dashboard():
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute("SELECT COUNT(*) FROM users")
+        users = (await cur.fetchone())[0]
+        cur = await db.execute("SELECT COUNT(*) FROM users WHERE is_activated=1")
+        active = (await cur.fetchone())[0]
+        cur = await db.execute("SELECT COUNT(*) FROM task_submissions WHERE status='pending'")
+        pending = (await cur.fetchone())[0]
+        cur = await db.execute("SELECT COALESCE(SUM(balance),0) FROM users")
+        balance = (await cur.fetchone())[0]
+        return {"users": users, "active": active, "pending": pending, "balance": balance}
+
+
+async def create_task(title, description, comment_text, reward, required_screenshots):
+    now = datetime.now(timezone.utc).isoformat()
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute("""
+            INSERT INTO tasks
+                (title, description, comment_text, reward, required_screenshots,
+                 is_active, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, 1, ?, ?)
+        """, (
+            title, description, comment_text, reward,
+            required_screenshots, now, now
+        ))
+        await db.commit()
+        return cur.lastrowid
+
+
+async def get_tasks(active_only=False):
+    async with aiosqlite.connect(DB_PATH) as db:
+        sql = """
+            SELECT id, title, description, comment_text, reward,
+                   required_screenshots, is_active
+            FROM tasks
+        """
+        if active_only:
+            sql += " WHERE is_active=1"
+        sql += " ORDER BY id DESC"
+        cur = await db.execute(sql)
+        return await cur.fetchall()
+
+
+async def get_task(task_id):
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute("""
+            SELECT id, title, description, comment_text, reward,
+                   required_screenshots, is_active
+            FROM tasks WHERE id=?
+        """, (task_id,))
+        return await cur.fetchone()
+
+
+async def update_task(task_id, title, description, comment_text, reward, required_screenshots):
+    now = datetime.now(timezone.utc).isoformat()
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute("""
+            UPDATE tasks
+            SET title=?, description=?, comment_text=?, reward=?,
+                required_screenshots=?, updated_at=?
+            WHERE id=?
+        """, (
+            title, description, comment_text, reward,
+            required_screenshots, now, task_id
+        ))
+        await db.commit()
+        return cur.rowcount > 0
+
+
+async def toggle_task(task_id):
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "UPDATE tasks SET is_active=CASE WHEN is_active=1 THEN 0 ELSE 1 END, updated_at=? WHERE id=?",
+            (datetime.now(timezone.utc).isoformat(), task_id)
+        )
+        await db.commit()
+        return cur.rowcount > 0
+
+
+async def delete_task(task_id):
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute("DELETE FROM tasks WHERE id=?", (task_id,))
+        await db.commit()
+        return cur.rowcount > 0
+
+
+async def get_tasks_for_user(user_id: int, active_only: bool = True) -> list[dict]:
+    async with aiosqlite.connect(DB_PATH) as db:
+        tcols = await (await db.execute("PRAGMA table_info(tasks)")).fetchall()
+        tcol_names = {c[1] for c in tcols}
+        has_max = "max_completions" in tcol_names
+        has_per = "per_user_limit" in tcol_names
+        sel_cols = (
+            "id, title, description, comment_text, reward, required_screenshots, is_active, "
+            + ("COALESCE(max_completions, 0)" if has_max else "0")
+            + ", "
+            + ("COALESCE(per_user_limit, 1)" if has_per else "1")
+        )
+        sql = f"SELECT {sel_cols} FROM tasks"
+        if active_only:
+            sql += " WHERE is_active = 1"
+        sql += " ORDER BY id DESC"
+        rows = await (await db.execute(sql)).fetchall()
+
+        sub_rows = await (
+            await db.execute(
+                """
+                SELECT task_id, status, rejection_reason, id
+                FROM task_submissions
+                WHERE telegram_id = ? AND task_id IS NOT NULL
+                ORDER BY id DESC
+                """,
+                (user_id,),
+            )
+        ).fetchall()
+
+        app_rows = await (
+            await db.execute(
+                """
+                SELECT task_id, COUNT(*)
+                FROM task_submissions
+                WHERE task_id IS NOT NULL AND status = 'approved'
+                GROUP BY task_id
+                """,
+            )
+        ).fetchall()
+
+    latest_by_task = {}
+    user_used_by_task = {}
+    for tid, st, rej, sid in sub_rows:
+        tid_int = int(tid)
+        if tid_int not in latest_by_task:
+            latest_by_task[tid_int] = {"status": st, "rejection_reason": rej, "submission_id": sid}
+        if st in ("pending", "approved"):
+            user_used_by_task[tid_int] = user_used_by_task.get(tid_int, 0) + 1
+
+    approved_global = {int(tid): int(cnt) for tid, cnt in app_rows}
+
+    result = []
+    for r in rows:
+        tid_int = int(r[0])
+        max_comp = int(r[7])
+        per_u_lim = int(r[8])
+        g_done = approved_global.get(tid_int, 0)
+        u_used = user_used_by_task.get(tid_int, 0)
+        latest = latest_by_task.get(tid_int)
+
+        if latest and latest["status"] == "pending":
+            user_status = "pending"
+        elif per_u_lim > 0 and u_used >= per_u_lim:
+            user_status = "completed"
+        elif max_comp > 0 and g_done >= max_comp:
+            user_status = "limit_reached"
+        elif latest and latest["status"] == "rejected":
+            user_status = "rejected"
+        else:
+            user_status = "available"
+
+        result.append({
+            "id": tid_int,
+            "title": r[1],
+            "description": r[2],
+            "comment": r[3],
+            "reward": int(r[4]),
+            "required_screenshots": int(r[5]),
+            "is_active": bool(r[6]),
+            "max_completions": max_comp,
+            "per_user_limit": per_u_lim,
+            "approved_count": g_done,
+            "user_status": user_status,
+            "rejection_reason": latest["rejection_reason"] if latest else None,
+        })
+    return result

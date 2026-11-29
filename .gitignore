@@ -5,3 +5,11 @@ __pycache__/
 *.pyc
 venv/
 .venv/
+database/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite*
+backup-*/
+backups-meta-*/
+*.tar.gz
