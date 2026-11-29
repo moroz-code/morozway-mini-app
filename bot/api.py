@@ -144,6 +144,7 @@ async def me(request):
             "id": int(user["id"]),
             "first_name": user.get("first_name", ""),
             "username": user.get("username", ""),
+            "photo_url": user.get("photo_url", ""),
         },
         "stats": stats,
             "level": compute_user_level(int(stats.get("balance", 0))),
@@ -316,6 +317,50 @@ async def submit(request):
         "task_id": task_id,
         "screenshots_saved": len(images),
     })
+
+
+pending_task_submissions = {}
+
+
+async def submit_start(request):
+    user = await authenticated_user(request)
+    user_id = int(user["id"])
+    if await is_user_frozen(user_id):
+        raise web.HTTPForbidden(text="Account is frozen")
+    if not ADMIN_ID:
+        raise web.HTTPServiceUnavailable(text="ADMIN_ID is not configured")
+    bot = request.app["bot"]
+    missing = await check_user_subscriptions(bot, user_id)
+    if missing:
+        raise web.HTTPForbidden(text="Required subscriptions are missing")
+    try:
+        payload = await request.json()
+        task_id = int(payload.get("task_id", 0))
+    except (ValueError, TypeError):
+        raise web.HTTPBadRequest(text="Invalid task ID")
+    task = await get_task(task_id)
+    if not task or not task[6]:
+        raise web.HTTPBadRequest(text="Task not found or inactive")
+    required = max(1, min(20, int(task[5])))
+    if user_id in pending_task_submissions:
+        raise web.HTTPConflict(text="Finish or cancel your previous photo submission first")
+    pending_task_submissions[user_id] = {
+        "task_id": task_id, "task_title": str(task[1]),
+        "task_reward": int(task[4]), "required": required,
+        "comment": str(payload.get("comment", ""))[:1500], "images": [],
+    }
+    try:
+        await bot.send_message(
+            user_id,
+            f"📸 Заявка на задание «{task[1]}» создана.\n"
+            f"Отправь сюда {required} фотографий отдельными сообщениями.\n"
+            "После получения всех фото я передам заявку администратору.\n"
+            "Для отмены отправь /cancel."
+        )
+    except Exception:
+        pending_task_submissions.pop(user_id, None)
+        raise web.HTTPBadGateway(text="Could not message user in Telegram")
+    return web.json_response({"ok": True, "required": required})
 
 
 async def _auth_basic_user(request):
@@ -492,6 +537,7 @@ async def start_api(bot):
     app.router.add_get("/api/leaderboard", leaderboard_handler)
     app.router.add_post("/api/captcha/new", captcha_new)
     app.router.add_post("/api/captcha/verify", captcha_verify)
+    app.router.add_post("/api/submit/start", submit_start)
     app.router.add_post("/api/submit", submit)
     app.router.add_get("/api/withdrawals", withdrawals_handler)
     app.router.add_post("/api/withdrawals", withdrawals_handler)
