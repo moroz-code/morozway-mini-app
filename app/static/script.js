@@ -259,10 +259,15 @@ function openProfile() {
       <div class="profile-avatar-wrap screen-card" style="padding:28px 16px 22px">
         <div class="profile-avatar">?</div>
         <div class="profile-name" id="profileName">Пользователь</div>
-        <div class="profile-id" id="profileId">ID: —</div>
+        <div class="profile-id" id="profileId">Telegram ID: —</div>
+        <div class="profile-id" id="profileUsername">Username не указан</div>
       </div>
 
       <div class="profile-stats-list">
+        <div class="profile-stat-row">
+          <span>Реферальная ссылка</span>
+          <b id="profileReferralLink" style="max-width:62%;overflow-wrap:anywhere;text-align:right;font-size:11px">Загрузка...</b>
+        </div>
         <div class="profile-stat-row">
           <span>Баланс</span>
           <b id="profileBalance">0 <span class="star">★</span></b>
@@ -290,6 +295,25 @@ function openProfile() {
   const pd = document.getElementById("profileDays");
   if (pd && daysEl) pd.textContent = daysEl.textContent;
 
+  const profileLink = document.getElementById("profileReferralLink");
+  if (profileLink && !profileLink.dataset.copyBound) {
+    profileLink.dataset.copyBound = "1";
+    profileLink.style.cursor = "pointer";
+    profileLink.title = "Нажми, чтобы скопировать";
+    profileLink.addEventListener("click", async () => {
+      const value = profileLink.textContent.trim();
+      if (!value.startsWith("https://")) return;
+      try {
+        await navigator.clipboard.writeText(value);
+        profileLink.textContent = "Скопировано!";
+        setTimeout(() => { profileLink.textContent = value; }, 1400);
+      } catch {
+        profileLink.textContent = "Не удалось скопировать";
+        setTimeout(() => { profileLink.textContent = value; }, 1400);
+      }
+    });
+  }
+  if (typeof window.MOROZWAY_REFRESH === "function") window.MOROZWAY_REFRESH();
   profile.style.display = "block";
 }
 
