@@ -166,6 +166,22 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
             self.assertIn("is_blocked", cols)
 
 
+    async def test_admin_configured_referral_reward_applies_once(self):
+        referrer = await database.register_user(700, "referrer", "Referrer")
+        await database.register_user(
+            701, "invitee", "Invitee", referral_code=referrer["referral_code"]
+        )
+        await database.set_app_setting("referral_reward", "7")
+
+        self.assertTrue(await database.activate_user(701))
+        stats = await database.get_user_stats(700)
+        self.assertEqual(stats["balance"], 7)
+        self.assertEqual(stats["referral_earned"], 7)
+
+        self.assertFalse(await database.activate_user(701))
+        stats_after = await database.get_user_stats(700)
+        self.assertEqual(stats_after["balance"], 7)
+
     async def _create_funded_user(self, telegram_id):
         await database.register_user(telegram_id, "withdraw_user", "Withdraw User")
         import aiosqlite
