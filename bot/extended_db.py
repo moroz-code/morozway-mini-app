@@ -132,6 +132,29 @@ async def init_extra_db():
             await db.execute("UPDATE submission_image_hashes SET sha256_hash = COALESCE(file_hash, '') WHERE sha256_hash = ''")
 
         await db.execute("""
+            CREATE TABLE IF NOT EXISTS pending_task_submissions (
+                telegram_id INTEGER PRIMARY KEY,
+                task_id INTEGER NOT NULL,
+                task_title TEXT NOT NULL,
+                task_reward INTEGER NOT NULL,
+                required INTEGER NOT NULL,
+                comment_text TEXT,
+                created_at TEXT NOT NULL
+            )
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS pending_task_submission_photos (
+                telegram_id INTEGER NOT NULL,
+                photo_index INTEGER NOT NULL,
+                filename TEXT NOT NULL,
+                file_path TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (telegram_id, photo_index),
+                FOREIGN KEY (telegram_id) REFERENCES pending_task_submissions(telegram_id)
+                    ON DELETE CASCADE
+            )
+        """)
+        await db.execute("""
             CREATE INDEX IF NOT EXISTS idx_submissions_status
             ON task_submissions(status)
         """)
@@ -639,3 +662,138 @@ async def get_tasks_for_user(user_id: int, active_only: bool = True) -> list[dic
             "rejection_reason": latest["rejection_reason"] if latest else None,
         })
     return result
+
+
+
+async def create_pending_task_submission(user_id, task_id, task_title, task_reward, required, comment_text=None):
+    """Создаёт постоянную сессию сбора фото; Telegram ID — уникальный ключ."""
+    now = datetime.now(timezone.utc).isoformat()
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("PRAGMA foreign_keys = ON")
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            await db.execute("""
+                INSERT INTO pending_task_submissions
+                    (telegram_id, task_id, task_title, task_reward, required, comment_text, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+            """, (int(user_id), int(task_id), str(task_title), int(task_reward),
+                  int(required), (comment_text or "")[:1500], now))
+        except aiosqlite.IntegrityError:
+            await db.rollback()
+            return False
+        await db.commit()
+        return True
+
+
+async def get_pending_task_submission(user_id):
+    """Возвращает сессию и сохранённые фотографии; работает после перезапуска процесса."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute("""
+            SELECT task_id, task_title, task_reward, required, comment_text
+            FROM pending_task_submissions WHERE telegram_id=?
+        """, (int(user_id),))
+        row = await cur.fetchone()
+        if not row:
+            return None
+        fcur = await db.execute("""
+            SELECT filename, file_path FROM pending_task_submission_photos
+            WHERE telegram_id=? ORDER BY photo_index
+        """, (int(user_id),))
+        file_rows = await fcur.fetchall()
+    images = []
+    for filename, file_path in file_rows:
+        path = Path(file_path).resolve()
+        root = (SUBMISSIONS_DIR / "_pending" / str(int(user_id))).resolve()
+        if root not in path.parents or not path.is_file():
+            raise FileNotFoundError("Pending task photo is missing or outside its storage directory")
+        images.append((filename, path.read_bytes()))
+    return {
+        "task_id": row[0],
+        "task_title": row[1],
+        "task_reward": row[2],
+        "required": row[3],
+        "comment": row[4] or "",
+        "images": images,
+    }
+
+
+async def add_pending_task_submission_photo(user_id, filename, payload):
+    """Атомарно добавляет фото в текущую сессию и возвращает (получено, нужно)."""
+    user_id = int(user_id)
+    if not payload or len(payload) > 5 * 1024 * 1024:
+        raise ValueError("Photo must be between 1 byte and 5 MB")
+    now = datetime.now(timezone.utc).isoformat()
+    safe_name = _safe_filename(filename, 0)
+    folder = SUBMISSIONS_DIR / "_pending" / str(user_id)
+    folder.mkdir(parents=True, exist_ok=True)
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("PRAGMA foreign_keys = ON")
+        await db.execute("BEGIN IMMEDIATE")
+        cur = await db.execute(
+            "SELECT required FROM pending_task_submissions WHERE telegram_id=?",
+            (user_id,),
+        )
+        row = await cur.fetchone()
+        if not row:
+            await db.rollback()
+            return None
+        required = int(row[0])
+        cur = await db.execute(
+            "SELECT COUNT(*) FROM pending_task_submission_photos WHERE telegram_id=?",
+            (user_id,),
+        )
+        count = int((await cur.fetchone())[0])
+        if count >= required:
+            await db.rollback()
+            return count, required
+        index = count + 1
+        digest = hashlib.sha256(payload).hexdigest()[:12]
+        path = folder / f"{index}_{digest}_{safe_name}"
+        path.write_bytes(payload)
+        try:
+            await db.execute("""
+                INSERT INTO pending_task_submission_photos
+                    (telegram_id, photo_index, filename, file_path, created_at)
+                VALUES (?, ?, ?, ?, ?)
+            """, (user_id, index, safe_name, str(path), now))
+            await db.commit()
+        except Exception:
+            await db.rollback()
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
+        return index, required
+
+
+async def clear_pending_task_submission(user_id):
+    """Удаляет сессию и её временные фото; возвращает True, если сессия существовала."""
+    user_id = int(user_id)
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("PRAGMA foreign_keys = ON")
+        cur = await db.execute(
+            "SELECT file_path FROM pending_task_submission_photos WHERE telegram_id=?",
+            (user_id,),
+        )
+        paths = [row[0] for row in await cur.fetchall()]
+        cur = await db.execute(
+            "DELETE FROM pending_task_submissions WHERE telegram_id=?",
+            (user_id,),
+        )
+        await db.commit()
+        existed = cur.rowcount > 0
+    for raw_path in paths:
+        path = Path(raw_path).resolve()
+        root = (SUBMISSIONS_DIR / "_pending" / str(user_id)).resolve()
+        if root in path.parents:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+    folder = SUBMISSIONS_DIR / "_pending" / str(user_id)
+    try:
+        folder.rmdir()
+    except OSError:
+        pass
+    return existed
