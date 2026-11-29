@@ -28,6 +28,7 @@ from bot.database import (
     list_cases_with_rewards,
     open_case_atomic,
     get_leaderboard,
+    list_user_case_openings,
 )
 from bot.extended_db import (
     get_tasks_for_user,
@@ -123,18 +124,8 @@ async def me(request):
 
     bot = request.app["bot"]
     bot_info = await bot.get_me()
-    tasks = await get_tasks(active_only=True)
-    task_list = [
-        {
-            "id": row[0],
-            "title": row[1],
-            "description": row[2],
-            "comment": row[3],
-            "reward": row[4],
-            "required_screenshots": row[5],
-        }
-        for row in tasks
-    ]
+    task_list = await get_tasks_for_user(int(user["id"]), active_only=True)
+    case_history = await list_user_case_openings(int(user["id"]), limit=30)
 
     reward = await get_app_setting("comment_reward") or "2"
     required = await get_app_setting("comment_screenshots_required") or "10"
@@ -154,6 +145,7 @@ async def me(request):
             "level": compute_user_level(int(stats.get("balance", 0))),
         "referral_link": f"https://t.me/{bot_info.username}?start=ref_{stats['referral_code']}",
         "tasks": task_list,
+        "case_history": case_history,
         "task": {
             "reward": reward,
             "required_screenshots": required,
@@ -245,12 +237,15 @@ async def submit(request):
     if not ADMIN_ID:
         raise web.HTTPServiceUnavailable(text="ADMIN_ID is not configured")
 
-    sid = await create_submission(
-        user_id,
-        task_id,
-        comment_text=comment_text,
-        screenshots=images,
-    )
+    try:
+        sid = await create_submission(
+            user_id,
+            task_id,
+            comment_text=comment_text,
+            screenshots=images,
+        )
+    except ValueError as exc:
+        raise web.HTTPConflict(text=str(exc))
     if sid is None:
         raise web.HTTPConflict(text="You already have a pending submission")
 
@@ -459,6 +454,25 @@ async def cases_open_handler(request):
     if not res.get("ok"):
         status_code = 403 if res.get("error") in ("account_frozen", "account_blocked") else 400
         return web.json_response(res, status=status_code)
+
+    if ADMIN_ID:
+        try:
+            bot = request.app["bot"]
+            display_name = user.get("first_name") or user.get("username") or str(user_id)
+            reward = res.get("reward") or {}
+            await bot.send_message(
+                ADMIN_ID,
+                "🎁 Выигрыш в MOROZWAY\n"
+                f"Пользователь: {display_name}\n"
+                f"Telegram ID: {user_id}\n"
+                f"Кейс: {res.get('case_title', '—')}\n"
+                f"Награда: {reward.get('title', '—')}\n"
+                f"Тип: {reward.get('type', '—')}\n"
+                f"Количество: {reward.get('amount', 0)}"
+            )
+        except Exception:
+            logger.exception("Не удалось уведомить администратора о выигрыше")
+
     return web.json_response(res)
 
 
