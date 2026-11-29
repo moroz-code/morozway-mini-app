@@ -1,0 +1,296 @@
+/* MOROZWAY V14 — unified premium glass system */
+
+:root {
+  --mw-glass: rgba(255,255,255,.045);
+  --mw-glass-top: rgba(255,255,255,.085);
+  --mw-border: rgba(255,255,255,.115);
+  --mw-shadow: 0 9px 24px rgba(0,0,0,.19);
+}
+
+button {
+  -webkit-tap-highlight-color: transparent;
+  font-family: inherit;
+}
+
+html body .app.page-mode > :not(.page-active):not(.home-topbar):not(.theme-popover) {
+  display: none !important;
+}
+
+/* Верхняя панель остаётся доступной на внутренних страницах. */
+html body .app.page-mode > header.home-topbar {
+  display: grid !important;
+  visibility: visible !important;
+  opacity: 1 !important;
+  grid-template-columns: 38px 1fr 38px !important;
+  align-items: center !important;
+  min-height: 40px !important;
+  margin: 0 0 12px !important;
+}
+
+html body .app.page-mode > header.home-topbar .topbar-balance {
+  display: none !important;
+}
+
+html body .app.page-mode > header.home-topbar .topbar-button {
+  display: flex !important;
+  width: 38px !important;
+  height: 38px !important;
+  min-width: 38px !important;
+  min-height: 38px !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+
+html body .app.page-mode > .theme-popover:not([hidden]) {
+  display: block !important;
+  position: fixed !important;
+  z-index: 9999 !important;
+  top: max(58px, env(safe-area-inset-top)) !important;
+  right: max(14px, calc((100vw - 460px)/2 + 14px)) !important;
+  left: auto !important;
+  width: 218px !important;
+}
+
+/* Общий вид кнопок — одинаковое стекло, тонкая граница, без тяжёлых заливок. */
+html body .app .topbar-button,
+html body .app .links button,
+html body .app .tiles .tile,
+html body .app .case-screen button:not(.case-back):not(.case-spin),
+html body .app .theme-popover .theme-dot {
+  border: 1px solid var(--mw-border) !important;
+  background: linear-gradient(145deg, var(--mw-glass-top), var(--mw-glass)) !important;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.075), var(--mw-shadow) !important;
+  color: var(--text) !important;
+  backdrop-filter: blur(18px) !important;
+  -webkit-backdrop-filter: blur(18px) !important;
+  font-weight: 700 !important;
+  transition: transform .18s ease, border-color .18s ease, background .18s ease !important;
+}
+
+html body .app .topbar-button:active,
+html body .app .links button:active,
+html body .app .tiles .tile:active,
+html body .app .case-screen button:active {
+  transform: scale(.975) !important;
+}
+
+html body .app .links button {
+  min-height: 45px !important;
+  padding: 6px 10px !important;
+  border-radius: 13px !important;
+  font-size: 12px !important;
+}
+
+html body .app .tiles .tile {
+  border-radius: 17px !important;
+}
+
+/* Внутренние экраны */
+html body .app .case-screen {
+  width: 100% !important;
+  max-width: 100% !important;
+  min-height: calc(100dvh - 60px) !important;
+  box-sizing: border-box !important;
+  padding: 2px 1px 24px !important;
+}
+
+html body .app .case-screen .case-brand,
+html body .app .case-screen .screen-header .eyebrow {
+  display: none !important;
+}
+
+html body .app .case-screen .screen-header {
+  display: flex !important;
+  align-items: center !important;
+  gap: 11px !important;
+  min-height: 40px !important;
+  margin: 0 0 14px !important;
+}
+
+html body .app .case-screen .screen-header h2,
+html body .app .case-screen > h2 {
+  margin: 0 0 12px !important;
+  font-size: 21px !important;
+  line-height: 1.2 !important;
+  font-weight: 800 !important;
+  letter-spacing: -.45px !important;
+}
+
+html body .app .case-screen .screen-header h2 {
+  margin: 0 !important;
+}
+
+html body .app .case-screen .case-back {
+  flex: 0 0 36px !important;
+  width: 36px !important;
+  height: 36px !important;
+  min-height: 36px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 1px solid var(--mw-border) !important;
+  border-radius: 11px !important;
+  background: var(--mw-glass) !important;
+  color: var(--text) !important;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.07) !important;
+  font-size: 22px !important;
+}
+
+html body .app .case-screen .card,
+html body .app .case-screen .profile-card,
+html body .app .case-screen .withdraw-balance-block,
+html body .app .case-screen .ref-reward-hero,
+html body .app .case-screen .ref-mini-stat,
+html body .app .case-screen .ref-top {
+  border: 1px solid var(--mw-border) !important;
+  border-radius: 16px !important;
+  background: linear-gradient(145deg, rgba(255,255,255,.065), rgba(255,255,255,.025)) !important;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.055), var(--mw-shadow) !important;
+  backdrop-filter: blur(18px) !important;
+  -webkit-backdrop-filter: blur(18px) !important;
+}
+
+html body .app .case-screen .card {
+  margin: 0 0 10px !important;
+  padding: 13px !important;
+}
+
+html body .app .case-screen button:not(.case-back):not(.case-spin) {
+  min-height: 40px !important;
+  padding: 8px 12px !important;
+  border-radius: 12px !important;
+  font-size: 12px !important;
+}
+
+/* Профиль */
+#profileScreen .profile-card {
+  padding: 18px 14px !important;
+  margin-bottom: 10px !important;
+  text-align: center !important;
+}
+
+#profileScreen .profile-avatar {
+  display: flex;
+  width: 48px;
+  height: 48px;
+  align-items: center;
+  justify-content: center;
+  margin: 0 auto 10px;
+  border: 1px solid var(--mw-border);
+  border-radius: 16px;
+  background: rgba(255,255,255,.055);
+  color: var(--accent);
+  font-size: 22px;
+}
+
+#profileScreen .profile-card h3 {
+  margin: 0 0 4px !important;
+  font-size: 15px !important;
+}
+
+#profileScreen .profile-card p {
+  margin: 0 0 15px !important;
+  color: var(--muted) !important;
+  font-size: 10px !important;
+}
+
+#profileScreen .profile-balance-label {
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 1.3px;
+}
+
+#profileScreen .profile-balance-value {
+  margin-top: 5px;
+  color: var(--text);
+  font-size: 27px;
+  font-weight: 800;
+}
+
+#profileScreen .profile-stats {
+  display: grid;
+  grid-template-columns: repeat(3,minmax(0,1fr));
+  gap: 8px;
+}
+
+#profileScreen .profile-stat {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 12px 5px;
+  border: 1px solid var(--mw-border);
+  border-radius: 14px;
+  background: rgba(255,255,255,.035);
+}
+
+#profileScreen .profile-stat b {
+  font-size: 17px;
+  font-weight: 800;
+}
+
+#profileScreen .profile-stat small {
+  color: var(--muted);
+  font-size: 9px;
+}
+
+/* Вывод */
+#withdrawScreen .withdraw-balance-block {
+  padding: 16px !important;
+  margin: 0 0 10px !important;
+}
+
+#withdrawScreen .withdraw-balance-label {
+  color: var(--muted) !important;
+  font-size: 9px !important;
+  font-weight: 800 !important;
+  letter-spacing: 1.2px !important;
+}
+
+#withdrawScreen .withdraw-balance-value {
+  margin-top: 5px !important;
+  font-size: 28px !important;
+  font-weight: 800 !important;
+}
+
+/* Рефералы */
+#referralScreen .ref-reward-hero {
+  padding: 15px !important;
+  margin-bottom: 10px !important;
+  text-align: center !important;
+}
+
+#referralScreen .ref-reward-value {
+  font-size: 31px !important;
+}
+
+#referralScreen .ref-mini-stats {
+  gap: 8px !important;
+  margin-bottom: 10px !important;
+}
+
+#referralScreen .ref-mini-stat {
+  padding: 11px 7px !important;
+}
+
+#referralScreen .ref-mini-stat b {
+  font-size: 19px !important;
+}
+
+#referralScreen .ref-link-box,
+#referralScreen .ref-top {
+  padding: 12px !important;
+  margin-bottom: 10px !important;
+}
+
+@media (max-width: 380px) {
+  html body .app .case-screen .card {
+    padding: 11px !important;
+  }
+  html body .app.page-mode > .theme-popover:not([hidden]) {
+    width: 205px !important;
+  }
+}
+
+/* END MOROZWAY V14 */

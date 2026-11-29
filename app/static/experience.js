@@ -68,6 +68,25 @@
   const allowedThemes = ["red","blue","purple","emerald","pink","cyan","orange","gold","violet","ice","mint","rose"];
   const popover = document.getElementById("themePopover");
   const trigger = document.querySelector(".theme-trigger");
+  const profileTrigger = document.querySelector(".profile-trigger");
+
+  if (trigger) {
+    trigger.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      window.toggleThemePicker();
+    });
+  }
+
+  if (profileTrigger) {
+    profileTrigger.addEventListener("click", (event) => {
+      event.preventDefault();
+      if (typeof window.openProfile === "function") {
+        window.openProfile();
+      }
+    });
+  }
+
 
   const applyTheme = (theme) => {
     const value = allowedThemes.includes(theme) ? theme : "red";

@@ -42,7 +42,7 @@ function openWithdraw() {
       <div class="screen-header">
         <button class="case-back" onclick="closeWithdraw()">‹</button>
         <div>
-          <span class="eyebrow">MOROZWAY</span>
+          
           <h2>Вывод</h2>
         </div>
       </div>
@@ -85,7 +85,7 @@ function openCase() {
       <button class="case-back" onclick="closeCase()">‹</button>
       <h2>Кейс</h2>
 
-      <div class="case-brand">MOROZ<span>WAY</span></div>
+      
 
       <div class="case-balance" id="caseBalance">0 ⭐</div>
       <p class="case-cost">0 ⭐ · Бесплатный прокрут</p>
@@ -293,35 +293,43 @@ function openProfile() {
     profile = document.createElement("section");
     profile.id = "profileScreen";
     profile.className = "case-screen";
-
     profile.innerHTML = `
-      <button class="case-back" onclick="closeProfile()">‹</button>
-      <h2>Профиль</h2>
+      <div class="screen-header">
+        <button class="case-back" onclick="closeProfile()">‹</button>
+        <h2>Профиль</h2>
+      </div>
 
-      <div class="case-brand">MOROZ<span>WAY</span></div>
-
-      <div class="card">
+      <div class="profile-card card">
+        <div class="profile-avatar">✦</div>
         <h3 id="profileName">Пользователь</h3>
         <p id="profileId">Telegram ID: ожидает подключения</p>
-        <h2 id="profileBalance">0 ⭐</h2>
+        <div class="profile-balance-label">ВАШ БАЛАНС</div>
+        <div class="profile-balance-value" id="profileBalance">0 ★</div>
       </div>
 
-      <div class="stats card">
-        <div>👥<b>0</b><small>Друзей</small></div>
-        <div>🎁<b id="profilePrizes">0</b><small>Призов</small></div>
-        <div>⭐<b id="profileStars">0</b><small>Баланс</small></div>
+      <div class="profile-stats">
+        <div class="profile-stat">
+          <b>0</b>
+          <small>Друзей</small>
+        </div>
+        <div class="profile-stat">
+          <b id="profilePrizes">0</b>
+          <small>Призов</small>
+        </div>
+        <div class="profile-stat">
+          <b id="profileStars">0</b>
+          <small>Звёзд</small>
+        </div>
       </div>
     `;
-
     app.appendChild(profile);
   }
 
   profile.style.display = "block";
-  document.getElementById("profileBalance").textContent = balance + " ⭐";
+  document.getElementById("profileBalance").textContent = balance + " ★";
   document.getElementById("profileStars").textContent = balance;
   document.getElementById("profilePrizes").textContent = caseHistory.length;
 }
-
 function closeProfile() {
   document.getElementById("profileScreen").style.display = "none";
 }
@@ -338,7 +346,7 @@ function openReferrals() {
       <div class="screen-header">
         <button class="case-back" onclick="closeReferrals()">‹</button>
         <div>
-          <span class="eyebrow">MOROZWAY</span>
+          
           <h2>Рефералы</h2>
         </div>
       </div>
@@ -393,7 +401,7 @@ function openTasks() {
       <button class="case-back" onclick="closeTasks()">‹</button>
       <h2>Задания</h2>
 
-      <div class="case-brand">MOROZ<span>WAY</span></div>
+      
 
       <p>Выбери категорию заданий</p>
 
@@ -455,7 +463,7 @@ function openCommentTasks() {
     screen.innerHTML = `
       <button class="case-back" onclick="closeCommentTasks()">‹</button>
 
-      <div class="case-brand">MOROZ<span>WAY</span></div>
+      
 
       <div class="card" style="padding:18px;margin:15px 0">
         <div style="display:flex;justify-content:space-between;align-items:center">
