@@ -121,14 +121,6 @@
     }
 
     syncBalance(data.stats?.balance ?? 0);
-    if (Array.isArray(data.case_history) && typeof caseHistory !== "undefined") {
-      caseHistory = data.case_history.map(item => ({
-        prize: String(item.prize || "Награда"),
-        date: String(item.created_at || "").replace("T", " ").slice(0, 16)
-      }));
-      if (typeof renderCaseHistory === "function") renderCaseHistory();
-    }
-
     const friendsCount = Number(data.stats?.referral_count || 0);
     const homeFriends = document.getElementById("homeFriends");
     const profileFriends = document.getElementById("profileFriends");
@@ -482,7 +474,6 @@
           : `🎉 Выпало: ${rewardTitle}! Спасибо за прокрут, в скором времени выведем.`;
       }
 
-      await refresh();
     } catch (error) {
       if (resultNotice) {
         resultNotice.textContent = error.message;
