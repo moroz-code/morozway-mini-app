@@ -33,6 +33,9 @@ from bot.extended_db import (
     get_user_active,
     create_submission,
     mark_submission_failed,
+    create_pending_task_submission,
+    get_pending_task_submission,
+    clear_pending_task_submission,
     get_tasks,
     get_task,
 )
@@ -317,9 +320,6 @@ async def submit(request):
     })
 
 
-pending_task_submissions = {}
-
-
 async def submit_start(request):
     user = await authenticated_user(request)
     user_id = int(user["id"])
@@ -340,13 +340,12 @@ async def submit_start(request):
     if not task or not task[6]:
         raise web.HTTPBadRequest(text="Task not found or inactive")
     required = max(1, min(20, int(task[5])))
-    if user_id in pending_task_submissions:
+    created = await create_pending_task_submission(
+        user_id, task_id, str(task[1]), int(task[4]), required,
+        str(payload.get("comment", ""))[:1500],
+    )
+    if not created:
         raise web.HTTPConflict(text="Finish or cancel your previous photo submission first")
-    pending_task_submissions[user_id] = {
-        "task_id": task_id, "task_title": str(task[1]),
-        "task_reward": int(task[4]), "required": required,
-        "comment": str(payload.get("comment", ""))[:1500], "images": [],
-    }
     try:
         await bot.send_message(
             user_id,
@@ -356,7 +355,7 @@ async def submit_start(request):
             "Для отмены отправь /cancel."
         )
     except Exception:
-        pending_task_submissions.pop(user_id, None)
+        await clear_pending_task_submission(user_id)
         raise web.HTTPBadGateway(text="Could not message user in Telegram")
     return web.json_response({"ok": True, "required": required})
 

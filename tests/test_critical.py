@@ -99,6 +99,41 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await database.unblock_user(999999))
         self.assertFalse(await database.is_user_blocked(999999))
 
+    async def test_pending_photo_session_persists_and_clears(self):
+        await database.register_user(450, "photo_user", "Photo User")
+        await database.activate_user(450)
+        task_id = await extended_db.create_task("Persistent task", "desc", "comment", 4, 2)
+
+        created = await extended_db.create_pending_task_submission(
+            450, task_id, "Persistent task", 4, 2, "proof comment"
+        )
+        self.assertTrue(created)
+        self.assertFalse(await extended_db.create_pending_task_submission(
+            450, task_id, "Duplicate", 4, 2
+        ))
+
+        progress1 = await extended_db.add_pending_task_submission_photo(
+            450, "first.jpg", b"\\xff\\xd8\\xff\\xe0first"
+        )
+        self.assertEqual(progress1, (1, 2))
+
+        # Re-read from SQLite after the write, as a fresh bot process would.
+        restored = await extended_db.get_pending_task_submission(450)
+        self.assertEqual(restored["task_title"], "Persistent task")
+        self.assertEqual(restored["comment"], "proof comment")
+        self.assertEqual(len(restored["images"]), 1)
+        self.assertEqual(restored["images"][0][1], b"\\xff\\xd8\\xff\\xe0first")
+
+        progress2 = await extended_db.add_pending_task_submission_photo(
+            450, "second.jpg", b"\\xff\\xd8\\xff\\xe0second"
+        )
+        self.assertEqual(progress2, (2, 2))
+        restored = await extended_db.get_pending_task_submission(450)
+        self.assertEqual(len(restored["images"]), 2)
+        self.assertTrue(await extended_db.clear_pending_task_submission(450))
+        self.assertIsNone(await extended_db.get_pending_task_submission(450))
+        self.assertFalse(await extended_db.clear_pending_task_submission(450))
+
     async def test_submission_files_review_and_notify_once(self):
         await database.register_user(500, "tasker", "Tasker")
         await database.activate_user(500)
