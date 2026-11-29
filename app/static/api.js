@@ -131,6 +131,8 @@
     if (profileUsername) profileUsername.textContent = data.user.username ? "@" + data.user.username : "Username не указан";
     const profileReferralLink = document.getElementById("profileReferralLink");
     if (profileReferralLink && data.referral_link) profileReferralLink.textContent = data.referral_link;
+    const profileReferralEarned = document.getElementById("profileReferralEarned");
+    if (profileReferralEarned) profileReferralEarned.textContent = (Number(data.stats?.referral_earned) || 0) + " ★";
 
     syncBalance(data.stats?.balance ?? 0);
     const friendsCount = Number(data.stats?.referral_count || 0);
