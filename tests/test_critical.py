@@ -166,5 +166,85 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
             self.assertIn("is_blocked", cols)
 
 
+    async def _create_funded_user(self, telegram_id):
+        await database.register_user(telegram_id, "withdraw_user", "Withdraw User")
+        import aiosqlite
+        async with aiosqlite.connect(database.DB_PATH) as db:
+            await db.execute(
+                "UPDATE users SET balance = 100 WHERE telegram_id = ?",
+                (telegram_id,),
+            )
+            await db.commit()
+
+    async def test_withdrawal_rejection_refunds_once(self):
+        await self._create_funded_user(600)
+
+        created = await database.create_withdrawal_request(
+            600, 25, "stars", "@recipient", min_amount=10
+        )
+        self.assertTrue(created["ok"])
+        self.assertEqual(created["balance"], 75)
+
+        rejected = await database.review_withdrawal_request(
+            created["withdrawal_id"], admin_id=1, action="reject",
+            comment="Проверка возврата",
+        )
+        self.assertTrue(rejected["ok"])
+        self.assertEqual(rejected["status"], "rejected")
+        self.assertEqual(rejected["balance"], 100)
+
+        repeated = await database.review_withdrawal_request(
+            created["withdrawal_id"], admin_id=1, action="reject"
+        )
+        self.assertFalse(repeated["ok"])
+        self.assertEqual(repeated["error"], "already_reviewed")
+
+        stats = await database.get_user_stats(600)
+        self.assertEqual(stats["balance"], 100)
+
+    async def test_paid_withdrawal_is_not_refunded(self):
+        await self._create_funded_user(601)
+
+        created = await database.create_withdrawal_request(
+            601, 40, "stars", "@recipient", min_amount=10
+        )
+        self.assertTrue(created["ok"])
+        self.assertEqual(created["balance"], 60)
+
+        paid = await database.review_withdrawal_request(
+            created["withdrawal_id"], admin_id=1, action="paid"
+        )
+        self.assertTrue(paid["ok"])
+        self.assertEqual(paid["status"], "paid")
+        self.assertEqual(paid["balance"], 60)
+
+        repeated = await database.review_withdrawal_request(
+            created["withdrawal_id"], admin_id=1, action="paid"
+        )
+        self.assertFalse(repeated["ok"])
+        self.assertEqual(repeated["error"], "already_reviewed")
+
+        stats = await database.get_user_stats(601)
+        self.assertEqual(stats["balance"], 60)
+
+    async def test_withdrawal_rejects_below_minimum_and_insufficient_balance(self):
+        await self._create_funded_user(602)
+
+        below_minimum = await database.create_withdrawal_request(
+            602, 5, "stars", "@recipient", min_amount=10
+        )
+        self.assertFalse(below_minimum["ok"])
+        self.assertEqual(below_minimum["error"], "below_minimum")
+
+        insufficient = await database.create_withdrawal_request(
+            602, 150, "stars", "@recipient", min_amount=10
+        )
+        self.assertFalse(insufficient["ok"])
+        self.assertEqual(insufficient["error"], "insufficient_balance")
+
+        stats = await database.get_user_stats(602)
+        self.assertEqual(stats["balance"], 100)
+
+
 if __name__ == "__main__":
     unittest.main()
