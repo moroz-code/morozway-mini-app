@@ -12,7 +12,7 @@ from aiogram.filters import CommandStart, Command
 from aiogram import F
 from aiogram.filters.command import CommandObject
 from aiogram.types import (
-    Message, CallbackQuery, ChatJoinRequest,
+    Message, CallbackQuery, ChatJoinRequest, ChatMemberUpdated,
     WebAppInfo, InputMediaPhoto, BufferedInputFile,
     InlineKeyboardMarkup, InlineKeyboardButton
 )
@@ -22,7 +22,8 @@ from bot.database import (
     init_db, register_user, activate_user,
     set_captcha_passed, has_captcha_passed,
     set_app_setting, get_app_setting,
-    is_user_blocked, block_user, unblock_user, get_user_brief
+    is_user_blocked, is_user_frozen, block_user, unblock_user, get_user_brief,
+    revoke_referral_reward, get_referral_tree, list_fraud_reports
 )
 from bot.subscriptions import (
     get_required_chats,
@@ -310,6 +311,31 @@ async def check_subscriptions_callback(query: CallbackQuery):
         ]])
     )
     await query.answer()
+
+
+
+@dp.chat_member()
+async def handle_required_chat_membership(update: ChatMemberUpdated):
+    """Отзывает реферальную награду при подтверждённой отписке от обязательного чата."""
+    required = await get_required_chats()
+    if not any(int(item[0]) == int(update.chat.id) for item in required):
+        return
+
+    old_member = update.old_chat_member
+    new_member = update.new_chat_member
+
+    def is_member(member):
+        status = str(getattr(member, "status", "")).lower()
+        return status in ("member", "administrator", "creator") or (
+            status == "restricted" and bool(getattr(member, "is_member", False))
+        )
+
+    if is_member(old_member) and not is_member(new_member):
+        user_id = int(new_member.user.id)
+        await revoke_referral_reward(
+            user_id,
+            f"Пользователь покинул обязательный чат {update.chat.title or update.chat.id}",
+        )
 
 
 @dp.message(Command("setjoinlink"))
@@ -714,6 +740,14 @@ async def receive_task_submission_photo(message: Message):
     user = message.from_user
     if not user:
         return
+    if await is_user_blocked(user.id):
+        await clear_pending_task_submission(user.id)
+        await message.answer("🚫 Аккаунт заблокирован. Отправка задания остановлена.")
+        return
+    if await is_user_frozen(user.id):
+        await clear_pending_task_submission(user.id)
+        await message.answer("❄️ Аккаунт заморожен. Отправка заданий временно недоступна.")
+        return
     session = await get_pending_task_submission(user.id)
     if not session:
         return
@@ -893,6 +927,61 @@ async def referral_reward_cmd(message: Message):
         f"✅ Награда за нового активированного друга установлена: {value} ⭐. "
         "Изменение действует на будущие активации."
     )
+
+
+
+@dp.message(Command("fraud"))
+async def fraud_reports_cmd(message: Message):
+    if not is_admin(message):
+        return
+    reports = await list_fraud_reports(limit=10)
+    if not reports:
+        await message.answer("🛡 Открытых подозрительных событий нет.")
+        return
+    lines = ["🛡 Последние подозрительные события:"]
+    for item in reports:
+        reporter = f"@{item['username']}" if item["username"] else item["first_name"]
+        related = (
+            f"\nСвязанный аккаунт: {item['related_user_id']} "
+            f"(@{item['related_username'] or '—'})"
+            if item["related_user_id"] is not None else ""
+        )
+        lines.append(
+            f"\n#{item['id']} · {item['severity']} · {item['category']}"
+            f"\nАккаунт: {item['telegram_id']} ({reporter})"
+            f"{related}\nДетали: {item['details'][:500]}"
+            f"\nДата: {item['created_at'][:19]}"
+        )
+    await message.answer("\n".join(lines))
+
+
+@dp.message(Command("referrals"))
+async def referrals_tree_cmd(message: Message):
+    if not is_admin(message):
+        return
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) != 2:
+        await message.answer("Формат: /referrals TELEGRAM_ID")
+        return
+    try:
+        root_id = int(parts[1].strip())
+    except ValueError:
+        await message.answer("TELEGRAM_ID должен быть числом.")
+        return
+    tree = await get_referral_tree(root_id, max_depth=3)
+    if not tree:
+        await message.answer("Пользователь не найден.")
+        return
+    lines = [f"🌳 Реферальное дерево пользователя {root_id} (до 3 уровней):"]
+    for item in tree:
+        indent = "  " * item["depth"]
+        uname = f"@{item['username']}" if item["username"] else item["first_name"]
+        status = "активирован" if item["is_activated"] else "не активирован"
+        lines.append(
+            f"{indent}• {item['telegram_id']} · {uname} · {status} · "
+            f"{item['balance']} ★"
+        )
+    await message.answer("\n".join(lines))
 
 
 if __name__ == "__main__":
