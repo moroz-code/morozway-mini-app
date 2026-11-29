@@ -1,5 +1,6 @@
 (() => {
   const base = String(window.MOROZWAY_API_URL || "").replace(/\/+$/, "");
+  const SESSION_INIT_KEY = "morozway_tg_init_data";
   let lastData = null;
   let selectedTaskId = null;
   let selectedTask = null;
@@ -8,7 +9,20 @@
   let isSpinning = false;
 
   function initData() {
-    return window.Telegram?.WebApp?.initData || "";
+    const tg = window.Telegram?.WebApp;
+    if (tg && typeof tg.ready === "function") {
+      try { tg.ready(); } catch {}
+    }
+    const live = String(tg?.initData || "").trim();
+    if (live) {
+      try { sessionStorage.setItem(SESSION_INIT_KEY, live); } catch {}
+      return live;
+    }
+    try {
+      const saved = String(sessionStorage.getItem(SESSION_INIT_KEY) || "").trim();
+      if (saved) return saved;
+    } catch {}
+    return "";
   }
 
   function escapeHTML(value) {
@@ -66,6 +80,16 @@
     if (profileStars) profileStars.textContent = val;
   }
 
+  function fillDefaultDestination() {
+    const destInput = document.getElementById("withdrawDestination");
+    if (!destInput) return;
+    const uname = lastData?.user?.username || window.Telegram?.WebApp?.initDataUnsafe?.user?.username || "";
+    const uid = lastData?.user?.id || window.Telegram?.WebApp?.initDataUnsafe?.user?.id || "";
+    if (!destInput.value.trim()) {
+      destInput.value = uname ? `@${uname}` : (uid ? String(uid) : "");
+    }
+  }
+
   function applyData(data) {
     lastData = data;
 
@@ -108,6 +132,7 @@
       if (profileDays) profileDays.textContent = days;
     }
 
+    fillDefaultDestination();
     updateProfileLevelRow();
     renderTasks();
   }
@@ -162,7 +187,6 @@
     }
   }
 
-  /* ========== TASKS ========== */
   function ensureTaskContainer() {
     const screen = document.getElementById("tasksScreen");
     if (!screen) return null;
@@ -176,26 +200,38 @@
     return container;
   }
 
+  function getAvailableTasks() {
+    if (Array.isArray(lastData?.tasks) && lastData.tasks.length) {
+      return lastData.tasks;
+    }
+    return [{
+      id: 1,
+      title: window.commentTaskConfig?.title || "Рассылка комментариев",
+      reward: Number(lastData?.task?.reward ?? window.commentTaskConfig?.reward ?? 2),
+      required_screenshots: Number(lastData?.task?.required_screenshots ?? window.commentTaskConfig?.requiredScreenshots ?? 10),
+      description: lastData?.task?.description || window.commentTaskConfig?.description || "Выполни задание и отправь доказательства на проверку.",
+      comment: lastData?.task?.comment || window.commentTaskConfig?.commentText || ""
+    }];
+  }
+
   function renderTasks() {
     const container = ensureTaskContainer();
     if (!container) return;
 
-    const tasks = lastData?.tasks || [];
+    const tasks = getAvailableTasks();
     container.innerHTML = `
       <h3 style="margin:12px 0">📋 Доступные задания</h3>
       ${
-        tasks.length
-          ? tasks.map(task => `
-            <div class="card" style="padding:16px;margin:10px 0">
-              <h3>${escapeHTML(task.title)}</h3>
-              <p>Награда: <b>+${Number(task.reward)} ⭐</b></p>
-              <p>Скриншотов: ${Number(task.required_screenshots)}</p>
-              <button class="case-spin" data-task-id="${Number(task.id)}">
-                Открыть задание
-              </button>
-            </div>
-          `).join("")
-          : `<p>Пока нет активных заданий. Загляни позже.</p>`
+        tasks.map(task => `
+          <div class="card" style="padding:16px;margin:10px 0">
+            <h3>${escapeHTML(task.title)}</h3>
+            <p>Награда: <b>+${Number(task.reward)} ⭐</b></p>
+            <p>Скриншотов: ${Number(task.required_screenshots)}</p>
+            <button class="case-spin" data-task-id="${Number(task.id)}">
+              Открыть задание
+            </button>
+          </div>
+        `).join("")
       }
     `;
 
@@ -227,26 +263,28 @@
     }
   }
 
-  /* ========== CASES (/api/cases & /api/cases/open) ========== */
   function rewardEmoji(reward) {
     const title = String(reward?.title || "").toLowerCase();
-    const amount = Number(reward?.amount ?? reward?.reward_amount ?? 0);
+    if (title.includes("роз")) return "🌹";
     if (title.includes("мишк")) return "🧸";
     if (title.includes("букет")) return "💐";
     if (title.includes("торт")) return "🎂";
     if (title.includes("кольц")) return "💍";
     if (title.includes("ракет")) return "🚀";
-    if (title.includes("пуст") || title.includes("ничего")) return "⚪";
-    if (title.includes("звезд") || title.includes("star") || reward?.reward_type === "stars" || reward?.type === "stars") {
-      return amount > 0 ? "⭐" : "⚪";
-    }
-    return amount > 0 ? "🎁" : "⚪";
+    if (title.includes("пуст") || title.includes("ничего") || reward?.type === "empty" || reward?.reward_type === "empty") return "⚪";
+    return "🎁";
+  }
+
+  function isEmptyReward(reward) {
+    const title = String(reward?.title || "").trim().toLowerCase();
+    const type = String(reward?.type || reward?.reward_type || "").toLowerCase();
+    return type === "empty" || title === "пусто" || title === "ничего";
   }
 
   function buildRouletteStrip(rewards) {
     const pool = Array.isArray(rewards) && rewards.length
       ? rewards
-      : [{ title: "Пусто", reward_type: "empty", reward_amount: 0 }];
+      : [{ title: "Пусто", type: "empty", amount: 0 }];
     const strip = [];
     for (let i = 0; i < 32; i++) {
       strip.push(pool[i % pool.length]);
@@ -278,47 +316,16 @@
     const oddsEl = screen.querySelector(".case-odds");
     const track = document.getElementById("caseTrack");
     const spinBtn = document.getElementById("spinButton");
-    const balanceEl = document.getElementById("caseBalance");
-
-    let selector = document.getElementById("caseSelector");
-    if (casesCache.length > 1) {
-      if (!selector) {
-        selector = document.createElement("div");
-        selector.id = "caseSelector";
-        selector.style.cssText = "display:flex;gap:8px;overflow-x:auto;margin-bottom:12px;padding-bottom:2px";
-        if (balanceEl) screen.insertBefore(selector, balanceEl);
-      }
-      selector.innerHTML = casesCache.map(c => {
-        const isCurrent = Number(c.id) === Number(activeCase?.id);
-        return `
-          <button type="button" data-case-select="${Number(c.id)}"
-            style="flex-shrink:0;padding:8px 14px;border-radius:12px;border:1px solid ${isCurrent ? "var(--accent)" : "var(--line)"};background:${isCurrent ? "rgba(var(--accent-rgb),0.18)" : "var(--glass-elevated)"};color:#fff;font-size:13px;font-weight:600;cursor:pointer">
-            ${escapeHTML(c.title)} · ${Number(c.price)} ★
-          </button>
-        `;
-      }).join("");
-      selector.querySelectorAll("[data-case-select]").forEach(btn => {
-        btn.addEventListener("click", () => {
-          if (isSpinning) return;
-          selectedCaseId = Number(btn.dataset.caseSelect);
-          const resultNotice = document.getElementById("caseResult");
-          if (resultNotice) resultNotice.textContent = "";
-          renderCaseView();
-        });
-      });
-    } else if (selector) {
-      selector.remove();
-    }
 
     if (!activeCase) {
-      if (costEl) costEl.textContent = "Активных кейсов пока нет";
+      if (costEl) costEl.textContent = "Кейс закрыт";
       if (spinBtn) spinBtn.disabled = true;
       return;
     }
 
     selectedCaseId = Number(activeCase.id);
     if (costEl) {
-      costEl.textContent = `${Number(activeCase.price)} ★ · ${activeCase.title}`;
+      costEl.textContent = `${Number(activeCase.price)} ★ · Прокрут`;
     }
     if (spinBtn && !isSpinning) {
       spinBtn.disabled = false;
@@ -347,7 +354,7 @@
     const screen = document.getElementById("caseScreen");
     const costEl = screen?.querySelector(".case-cost");
     if (costEl && !casesCache.length) {
-      costEl.textContent = "Загружаем кейсы...";
+      costEl.textContent = "Загружаем кейс...";
     }
     try {
       const response = await api("/api/cases");
@@ -363,7 +370,7 @@
     } catch (error) {
       const resultNotice = document.getElementById("caseResult");
       if (resultNotice) {
-        resultNotice.textContent = "Не удалось загрузить кейсы: " + error.message;
+        resultNotice.textContent = error.message;
       }
     }
   }
@@ -379,14 +386,14 @@
     }
     const activeCase = getActiveCase();
     if (!activeCase) {
-      if (resultNotice) resultNotice.textContent = "Кейс недоступен.";
+      if (resultNotice) resultNotice.textContent = "Кейс закрыт";
       return;
     }
 
     isSpinning = true;
     if (spinBtn) {
       spinBtn.disabled = true;
-      spinBtn.textContent = "Открываем...";
+      spinBtn.textContent = "Крутим...";
     }
     if (resultNotice) resultNotice.textContent = "";
 
@@ -400,7 +407,7 @@
       }
       const res = await response.json();
       if (!res.ok) {
-        throw new Error(res.message || res.error || "Не удалось открыть кейс");
+        throw new Error(res.message || res.error || "Кейс закрыт");
       }
 
       const winIndex = 24;
@@ -433,25 +440,29 @@
       }
 
       const rewardTitle = String(res.reward?.title || "Приз");
-      const rewardAmt = Number(res.reward?.amount || 0);
-      const rewardType = String(res.reward?.type || "");
+      const emptyHit = isEmptyReward(res.reward);
 
       if (resultNotice) {
-        if (rewardType === "stars" && rewardAmt > 0) {
-          resultNotice.textContent = `🎉 Выпало: ${rewardTitle} (+${rewardAmt} ⭐)`;
-        } else if (rewardAmt === 0) {
-          resultNotice.textContent = `⚪ Выпало: ${rewardTitle}`;
-        } else {
-          resultNotice.textContent = `🎁 Выпало: ${rewardTitle}`;
-        }
+        resultNotice.textContent = emptyHit
+          ? "⚪ Пусто — в этот раз без приза. Попробуй крутить ещё раз!"
+          : `🎉 Выпало: ${rewardTitle}! Спасибо за прокрут, в скором времени выведем.`;
       }
 
-      if (typeof caseHistory !== "undefined" && Array.isArray(caseHistory)) {
-        const nowStr = new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
-        caseHistory.unshift({ prize: rewardTitle, date: nowStr });
-        if (caseHistory.length > 30) caseHistory.length = 30;
-        if (typeof renderCaseHistory === "function") renderCaseHistory();
-        if (typeof saveGameData === "function") saveGameData();
+      if (!emptyHit) {
+        const tgUser = lastData?.user || window.Telegram?.WebApp?.initDataUnsafe?.user || {};
+        const who = tgUser.username
+          ? `@${tgUser.username}`
+          : (tgUser.first_name || `ID ${tgUser.id || ""}`);
+        api("/api/submit", {
+          method: "POST",
+          body: {
+            kind: "case_win_notify",
+            case_title: activeCase.title,
+            reward_title: rewardTitle,
+            user_label: who,
+            telegram_id: tgUser.id || null
+          }
+        }).catch(() => {});
       }
     } catch (error) {
       if (resultNotice) {
@@ -466,7 +477,6 @@
     }
   };
 
-  /* ========== LEADERBOARD (/api/leaderboard) ========== */
   async function loadLeaderboard() {
     const profile = document.getElementById("profileScreen");
     if (!profile || !base || !initData()) return;
@@ -526,7 +536,6 @@
     }
   }
 
-  /* ========== WITHDRAWALS (/api/withdrawals) ========== */
   function statusLabel(status) {
     const s = String(status || "").toLowerCase();
     if (s === "pending") return "⏳ На проверке";
@@ -539,6 +548,7 @@
     const screen = document.getElementById("withdrawScreen");
     if (!screen || !base || !initData()) return;
 
+    fillDefaultDestination();
     const statusEl = document.getElementById("withdrawStatus");
     const historyBox = document.getElementById("withdrawHistoryList");
     const submitBtn = document.getElementById("withdrawSubmit");
@@ -550,7 +560,7 @@
         throw new Error(await parseError(response));
       }
       const data = await response.json();
-      const minAmt = Number(data.min_amount || 10);
+      const minAmt = Number(data.min_amount || 25);
 
       if (noteEl) {
         noteEl.textContent = `Минимум: ${minAmt} ★. Если на боте хватает звёзд — подарок уходит сразу.`;
@@ -612,10 +622,7 @@
       customRow.parentNode.insertBefore(destWrap, customRow);
     }
 
-    const destInput = document.getElementById("withdrawDestination");
-    if (destInput && !destInput.value && lastData?.user?.username) {
-      destInput.value = "@" + lastData.user.username;
-    }
+    fillDefaultDestination();
 
     const statusEl = document.getElementById("withdrawStatus");
     if (statusEl && !document.getElementById("withdrawHistoryList")) {
@@ -638,8 +645,8 @@
         const amount = Number(amountInput?.value || 0);
         const destination = String(destEl?.value || "").trim();
 
-        if (!Number.isFinite(amount) || amount < 1) {
-          if (status) status.textContent = "Укажи сумму вывода.";
+        if (!Number.isFinite(amount) || amount < 25) {
+          if (status) status.textContent = "Минимальная сумма вывода: 25 ★.";
           return;
         }
         if (!destination) {
@@ -685,26 +692,8 @@
         }
       });
     }
-
-    const oldHist = document.getElementById("withdrawHistoryBtn");
-    if (oldHist && !oldHist.dataset.morozwayBound) {
-      const histBtn = oldHist.cloneNode(true);
-      histBtn.dataset.morozwayBound = "1";
-      oldHist.replaceWith(histBtn);
-
-      histBtn.addEventListener("click", () => {
-        const status = document.getElementById("withdrawStatus");
-        if (status) status.textContent = "Обновляем историю...";
-        loadWithdrawals().then(() => {
-          if (status && status.textContent === "Обновляем историю...") {
-            status.textContent = "";
-          }
-        });
-      });
-    }
   }
 
-  /* ========== SCREEN HOOKS ========== */
   window.MOROZWAY_REFRESH = refresh;
   window.MOROZWAY_RENDER_TASKS = renderTasks;
   window.MOROZWAY_LOAD_CASES = loadCases;
@@ -732,19 +721,26 @@
     const original = window.openTasks;
     window.openTasks = function() {
       original();
+      renderTasks();
       refresh().then(renderTasks);
     };
   }
 
   if (typeof window.openTaskCategory === "function") {
+    const original = window.openTaskCategory;
     window.openTaskCategory = function(category) {
+      renderTasks();
       if (category === "comments") {
-        const screen = document.getElementById("tasksScreen");
-        if (screen) screen.style.display = "block";
-        refresh().then(renderTasks);
+        original(category);
         return;
       }
-      alert("Этот раздел добавим следующим этапом.");
+      if (typeof window.MOROZWAY_RENDER_TASKS === "function") {
+        window.MOROZWAY_RENDER_TASKS();
+      }
+      const list = document.getElementById("morozwayTaskList");
+      if (list) {
+        list.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
     };
   }
 
@@ -786,7 +782,7 @@
       const comment = document.getElementById("commentText");
       const counter = document.getElementById("screenshotCounter");
 
-      if (reward) reward.textContent = "+" + Number(config.reward || 0) + " ⭐";
+      if (reward) reward.textContent = "+" + Number(config.reward || 0) + " ★";
       if (description) description.textContent = config.description || "";
       if (comment) comment.textContent = config.commentText || "";
       if (counter) counter.textContent = "Выбрано: 0 из " + required;
