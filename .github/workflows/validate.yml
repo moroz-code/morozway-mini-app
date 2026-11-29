@@ -1,0 +1,33 @@
+name: Validate MOROZWAY
+
+on:
+  push:
+    branches:
+      - main
+      - "morozway/**"
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Check Python syntax
+        run: python -m compileall -q bot
+      - name: Check JavaScript syntax
+        run: |
+          node --check app/static/script.js
+          node --check app/static/experience.js
+          node --check app/static/api-config.js
+          node --check app/static/api.js
