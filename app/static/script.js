@@ -366,13 +366,8 @@ function openReferrals() {
       <div class="ref-top">
         <div class="ref-top-title">🦋 топ по приглашениям 🦋</div>
         <ul class="ref-top-list" id="refTopList">
-          <li><span><span class="rank">1.</span>@user1</span><span class="score">130</span></li>
-          <li><span><span class="rank">2.</span>@user2</span><span class="score">102</span></li>
-          <li><span><span class="rank">3.</span>@user3</span><span class="score">99</span></li>
-          <li><span><span class="rank">4.</span>@user4</span><span class="score">72</span></li>
-          <li><span><span class="rank">5.</span>@user5</span><span class="score">64</span></li>
+          <li class="ref-top-empty">Рейтинг появится после накопления реальной статистики.</li>
         </ul>
-        <p class="ref-top-note">тем, кто попадает в топ, выдаются дополнительные подарочки!!</p>
       </div>
 
       <div class="ref-actions">
