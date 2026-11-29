@@ -70,6 +70,24 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
         stats2 = await database.get_user_stats(100)
         self.assertEqual(stats2["balance"], database.REFERRAL_REWARD)
 
+    async def test_captcha_reuses_active_challenge_and_enforces_attempt_limit(self):
+        await database.register_user(709, "captcha_user", "CAPTCHA User")
+        first = await database.create_captcha_challenge(709)
+        second = await database.create_captcha_challenge(709)
+        self.assertEqual(first["token"], second["token"])
+
+        wrong = "999"
+        result1 = await database.verify_captcha_challenge(709, first["token"], wrong)
+        self.assertEqual(result1["error"], "wrong_answer")
+        self.assertEqual(result1["attempts_left"], 2)
+        result2 = await database.verify_captcha_challenge(709, first["token"], wrong)
+        self.assertEqual(result2["error"], "wrong_answer")
+        result3 = await database.verify_captcha_challenge(709, first["token"], wrong)
+        self.assertEqual(result3["error"], "max_attempts_exceeded")
+
+        next_challenge = await database.create_captcha_challenge(709)
+        self.assertNotEqual(first["token"], next_challenge["token"])
+
     async def test_captcha_activation_grants_referral_once(self):
         referrer = await database.register_user(710, "referrer", "Referrer")
         await database.register_user(
@@ -113,6 +131,68 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
                 (token,),
             )).fetchone()
         return row[0]
+
+    async def test_referral_reward_is_revoked_once_after_unsubscribe(self):
+        referrer = await database.register_user(720, "referrer", "Referrer")
+        await database.register_user(
+            721, "invitee", "Invitee",
+            referral_code=referrer["referral_code"],
+        )
+        self.assertTrue(await database.activate_user(721))
+        before = await database.get_user_stats(720)
+        self.assertEqual(before["balance"], database.REFERRAL_REWARD)
+
+        result = await database.revoke_referral_reward(721, "Тестовая отписка")
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["amount"], database.REFERRAL_REWARD)
+        after = await database.get_user_stats(720)
+        self.assertEqual(after["balance"], 0)
+        self.assertEqual(after["referral_count"], 0)
+        self.assertEqual(after["referral_earned"], 0)
+
+        repeated = await database.revoke_referral_reward(721, "Повтор")
+        self.assertFalse(repeated["ok"])
+        self.assertEqual(repeated["error"], "already_reversed")
+        after_repeat = await database.get_user_stats(720)
+        self.assertEqual(after_repeat["balance"], 0)
+
+    async def test_duplicate_screenshot_is_rejected_and_reported(self):
+        await database.register_user(730, "first", "First")
+        await database.register_user(731, "second", "Second")
+        await database.activate_user(730)
+        await database.activate_user(731)
+        task_id = await extended_db.create_task(
+            "Screenshot task", "desc", "comment", 2, 1
+        )
+        proof = b"\\xff\\xd8\\xff\\xe0identical-proof"
+        first = await extended_db.create_submission(
+            730, task_id, screenshots=[("proof.jpg", proof)]
+        )
+        self.assertIsNotNone(first)
+
+        with self.assertRaisesRegex(ValueError, "повторный скриншот"):
+            await extended_db.create_submission(
+                731, task_id, screenshots=[("copy.jpg", proof)]
+            )
+
+        import aiosqlite
+        async with aiosqlite.connect(database.DB_PATH) as db:
+            row = await (await db.execute(
+                "SELECT category, telegram_id, related_user_id FROM fraud_reports ORDER BY id DESC LIMIT 1"
+            )).fetchone()
+        self.assertEqual(row, ("duplicate_screenshot", 731, 730))
+
+    async def test_referral_tree_contains_descendants(self):
+        root = await database.register_user(740, "root", "Root")
+        child = await database.register_user(
+            741, "child", "Child", referral_code=root["referral_code"]
+        )
+        await database.register_user(
+            742, "grandchild", "Grandchild", referral_code=child["referral_code"]
+        )
+        tree = await database.get_referral_tree(740, max_depth=3)
+        self.assertEqual([item["telegram_id"] for item in tree], [740, 741, 742])
+        self.assertEqual([item["depth"] for item in tree], [0, 1, 2])
 
     async def test_self_referral_blocked(self):
         r1 = await database.register_user(300, "self", "Self")

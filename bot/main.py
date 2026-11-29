@@ -1,10 +1,8 @@
 import asyncio
 import logging
 import os
-import random
-import secrets
-import time
 import io
+import aiohttp
 
 from dotenv import load_dotenv
 from aiogram import Bot, Dispatcher
@@ -12,17 +10,17 @@ from aiogram.filters import CommandStart, Command
 from aiogram import F
 from aiogram.filters.command import CommandObject
 from aiogram.types import (
-    Message, CallbackQuery, ChatJoinRequest,
+    Message, CallbackQuery, ChatJoinRequest, ChatMemberUpdated,
     WebAppInfo, InputMediaPhoto, BufferedInputFile,
     InlineKeyboardMarkup, InlineKeyboardButton
 )
 
 from bot.database import (
     set_user_frozen,
-    init_db, register_user, activate_user,
-    set_captcha_passed, has_captcha_passed,
+    init_db, register_user,
     set_app_setting, get_app_setting,
-    is_user_blocked, block_user, unblock_user, get_user_brief
+    is_user_blocked, is_user_frozen, block_user, unblock_user, get_user_brief,
+    revoke_referral_reward, get_referral_tree, list_fraud_reports
 )
 from bot.subscriptions import (
     get_required_chats,
@@ -49,7 +47,7 @@ dp = Dispatcher()
 
 from bot.admin_panel import admin_router
 from bot.tasks_admin import tasks_admin_router
-from bot.api import start_api
+from bot.api import start_api, ALLOWED_ORIGINS
 from bot.extended_db import (
     create_submission, mark_submission_failed,
     get_pending_task_submission, add_pending_task_submission_photo,
@@ -60,58 +58,6 @@ dp.include_router(admin_router)
 dp.include_router(tasks_admin_router)
 
 MINI_APP_URL = "https://moroz-code.github.io/morozway-mini-app/"
-
-EMOJIS = ["🍀", "⭐", "🔥", "🌙", "🎁", "💎", "🍎", "🚀"]
-
-captcha_sessions = {}
-
-
-def is_admin(message: Message):
-    return bool(message.from_user and message.from_user.id == ADMIN_ID)
-
-
-def captcha_keyboard(challenge_id, answer):
-    options = random.sample([emoji for emoji in EMOJIS if emoji != answer], 4)
-    correct = random.randrange(5)
-    options.insert(correct, answer)
-
-    buttons = [
-        InlineKeyboardButton(
-            text=emoji,
-            callback_data=f"cap:{challenge_id}:{index}"
-        )
-        for index, emoji in enumerate(options)
-    ]
-
-    return InlineKeyboardMarkup(
-        inline_keyboard=[buttons[:3], buttons[3:]]
-    ), correct
-
-
-verified_users = set()
-
-
-async def send_captcha(chat_id: int, user_id: int):
-    answer = random.choice(EMOJIS)
-    challenge_id = secrets.token_hex(5)
-
-    keyboard, correct_index = captcha_keyboard(challenge_id, answer)
-
-    captcha_sessions[user_id] = {
-        "id": challenge_id,
-        "answer": answer,
-        "correct_index": correct_index,
-        "expires": time.monotonic() + 120
-    }
-
-    await bot.send_message(
-        chat_id,
-        "🤖 Проверка на бота\n\n"
-        f"Найди и нажми на эмодзи: {answer}\n\n"
-        "На выполнение есть 2 минуты.",
-        reply_markup=keyboard
-    )
-
 
 async def join_channel_ready():
     link = await get_app_setting("join_link")
@@ -166,10 +112,6 @@ async def show_access(chat_id: int, user_id: int):
         )
         return
 
-    await activate_user(user_id)
-    await set_captcha_passed(user_id, False)
-    verified_users.discard(user_id)
-
     keyboard = InlineKeyboardMarkup(
         inline_keyboard=[[
             InlineKeyboardButton(
@@ -181,9 +123,9 @@ async def show_access(chat_id: int, user_id: int):
 
     await bot.send_message(
         chat_id,
-        "✅ Проверка пройдена!\n\n"
-        "⭐ Добро пожаловать в Free Stars!\n\n"
-        "Выполняй задания, приглашай друзей и получай Telegram Stars.",
+        "✅ Подписки подтверждены.\n\n"
+        "⭐ Добро пожаловать в Free Stars!\n"
+        "Открой Mini App и пройди проверку безопасности для активации аккаунта.",
         reply_markup=keyboard
     )
 
@@ -211,55 +153,9 @@ async def start(message: Message, command: CommandObject):
         referral_code
     )
 
-    if result["is_activated"]:
-        await show_access(message.chat.id, user.id)
-        return
-
-    if await has_captcha_passed(user.id):
-        verified_users.add(user.id)
-        await show_access(message.chat.id, user.id)
-        return
-
-    await send_captcha(message.chat.id, user.id)
-
-
-@dp.callback_query(lambda query: query.data and query.data.startswith("cap:"))
-async def captcha_callback(query: CallbackQuery):
-    user_id = query.from_user.id
-    session = captcha_sessions.get(user_id)
-    parts = query.data.split(":")
-
-    if len(parts) != 3 or not session or parts[1] != session["id"]:
-        await query.answer("Эта проверка уже недействительна.", show_alert=True)
-        return
-
-    if time.monotonic() > session["expires"]:
-        captcha_sessions.pop(user_id, None)
-        await query.answer(
-            "Время истекло. Запроси новую проверку командой /start.",
-            show_alert=True
-        )
-        return
-
-    try:
-        selected = int(parts[2])
-    except ValueError:
-        await query.answer("Некорректный ответ.")
-        return
-
-    if selected != session["correct_index"]:
-        captcha_sessions.pop(user_id, None)
-        await query.answer("Неверно. Попробуй ещё раз.", show_alert=True)
-        await send_captcha(query.message.chat.id, user_id)
-        return
-
-    captcha_sessions.pop(user_id, None)
-    await set_captcha_passed(user_id, True)
-    verified_users.add(user_id)
-
-    await query.answer("Проверка пройдена!")
-    await query.message.edit_text("✅ CAPTCHA пройдена. Проверяем подписки...")
-    await show_access(query.message.chat.id, user_id)
+    # CAPTCHA is completed inside the Mini App. The API activates the user
+    # only after the challenge has been solved and subscriptions are confirmed.
+    await show_access(message.chat.id, user.id)
 
 
 @dp.callback_query(lambda query: query.data == "check_subscriptions")
@@ -269,16 +165,6 @@ async def check_subscriptions_callback(query: CallbackQuery):
     if await is_user_blocked(user_id):
         await query.answer("Ваш аккаунт заблокирован.", show_alert=True)
         return
-
-    if user_id not in verified_users:
-        if await has_captcha_passed(user_id):
-            verified_users.add(user_id)
-        else:
-            await query.answer(
-                "Сначала пройди проверку на бота командой /start.",
-                show_alert=True
-            )
-            return
 
     if not await join_channel_ready():
         await query.answer(
@@ -296,10 +182,6 @@ async def check_subscriptions_callback(query: CallbackQuery):
         )
         return
 
-    await activate_user(user_id)
-    await set_captcha_passed(user_id, False)
-    verified_users.discard(user_id)
-
     await query.message.edit_text(
         "✅ Подписка проверена! Теперь можешь открыть Free Stars.",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
@@ -310,6 +192,31 @@ async def check_subscriptions_callback(query: CallbackQuery):
         ]])
     )
     await query.answer()
+
+
+
+@dp.chat_member()
+async def handle_required_chat_membership(update: ChatMemberUpdated):
+    """Отзывает реферальную награду при подтверждённой отписке от обязательного чата."""
+    required = await get_required_chats()
+    if not any(int(item[0]) == int(update.chat.id) for item in required):
+        return
+
+    old_member = update.old_chat_member
+    new_member = update.new_chat_member
+
+    def is_member(member):
+        status = str(getattr(member, "status", "")).lower()
+        return status in ("member", "administrator", "creator") or (
+            status == "restricted" and bool(getattr(member, "is_member", False))
+        )
+
+    if is_member(old_member) and not is_member(new_member):
+        user_id = int(new_member.user.id)
+        await revoke_referral_reward(
+            user_id,
+            f"Пользователь покинул обязательный чат {update.chat.title or update.chat.id}",
+        )
 
 
 @dp.message(Command("setjoinlink"))
@@ -714,6 +621,14 @@ async def receive_task_submission_photo(message: Message):
     user = message.from_user
     if not user:
         return
+    if await is_user_blocked(user.id):
+        await clear_pending_task_submission(user.id)
+        await message.answer("🚫 Аккаунт заблокирован. Отправка задания остановлена.")
+        return
+    if await is_user_frozen(user.id):
+        await clear_pending_task_submission(user.id)
+        await message.answer("❄️ Аккаунт заморожен. Отправка заданий временно недоступна.")
+        return
     session = await get_pending_task_submission(user.id)
     if not session:
         return
@@ -893,6 +808,138 @@ async def referral_reward_cmd(message: Message):
         f"✅ Награда за нового активированного друга установлена: {value} ⭐. "
         "Изменение действует на будущие активации."
     )
+
+
+
+@dp.message(Command("preflight"))
+async def preflight_cmd(message: Message):
+    """Проверяет критичные настройки перед открытием Mini App пользователям."""
+    if not is_admin(message):
+        return
+
+    checks = []
+    checks.append(("ADMIN_ID", bool(ADMIN_ID), str(ADMIN_ID) if ADMIN_ID else "не задан"))
+    checks.append((
+        "Mini App URL",
+        MINI_APP_URL.startswith("https://"),
+        MINI_APP_URL,
+    ))
+    checks.append((
+        "CORS",
+        "https://moroz-code.github.io" in ALLOWED_ORIGINS,
+        "GitHub Pages origin разрешён" if "https://moroz-code.github.io" in ALLOWED_ORIGINS
+        else "добавь https://moroz-code.github.io в ALLOWED_ORIGINS",
+    ))
+
+    try:
+        bot_info = await bot.get_me()
+        checks.append(("Telegram Bot API", True, f"@{bot_info.username} · ID {bot_info.id}"))
+    except Exception as exc:
+        bot_info = None
+        checks.append(("Telegram Bot API", False, type(exc).__name__))
+
+    chats = await get_required_chats()
+    if not chats:
+        checks.append(("Обязательные подписки", True, "не настроены"))
+    elif bot_info:
+        for chat_id, title, _link, _chat_type in chats:
+            try:
+                member = await bot.get_chat_member(chat_id, bot_info.id)
+                status = str(getattr(member, "status", "")).lower()
+                is_admin = status in ("administrator", "creator")
+                checks.append((
+                    f"Канал: {title}",
+                    is_admin,
+                    "бот администратор" if is_admin else f"статус бота: {status}; нужны права администратора",
+                ))
+            except Exception as exc:
+                checks.append((f"Канал: {title}", False, f"не удалось проверить: {type(exc).__name__}"))
+
+    maintenance = await get_app_setting("maintenance") or "0"
+    checks.append((
+        "Режим техработ",
+        maintenance != "1",
+        "выключен" if maintenance != "1" else "ВКЛЮЧЁН — пользователи не смогут работать",
+    ))
+
+    try:
+        port = int(os.getenv("API_PORT", "8080"))
+        timeout = aiohttp.ClientTimeout(total=4)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.get(f"http://127.0.0.1:{port}/api/health") as response:
+                payload = await response.json(content_type=None)
+                ok = response.status == 200 and payload.get("ok") is True
+                checks.append(("Локальный API", ok, f"HTTP {response.status} · {payload}"))
+    except Exception as exc:
+        checks.append(("Локальный API", False, type(exc).__name__))
+
+    passed = sum(1 for _name, ok, _detail in checks if ok)
+    failed = len(checks) - passed
+    lines = [
+        f"🧪 Предстартовая проверка MOROZWAY: {passed}/{len(checks)}",
+        "",
+    ]
+    for name, ok, detail in checks:
+        lines.append(f"{'✅' if ok else '❌'} {name}: {detail}")
+    lines.extend([
+        "",
+        "Это серверная проверка конфигурации. Первый вход, CAPTCHA, подписки, задание и заявка на вывод дополнительно проверяются реальным тестовым аккаунтом.",
+    ])
+    await message.answer("\n".join(lines))
+
+
+@dp.message(Command("fraud"))
+async def fraud_reports_cmd(message: Message):
+    if not is_admin(message):
+        return
+    reports = await list_fraud_reports(limit=10)
+    if not reports:
+        await message.answer("🛡 Открытых подозрительных событий нет.")
+        return
+    lines = ["🛡 Последние подозрительные события:"]
+    for item in reports:
+        reporter = f"@{item['username']}" if item["username"] else item["first_name"]
+        related = (
+            f"\nСвязанный аккаунт: {item['related_user_id']} "
+            f"(@{item['related_username'] or '—'})"
+            if item["related_user_id"] is not None else ""
+        )
+        lines.append(
+            f"\n#{item['id']} · {item['severity']} · {item['category']}"
+            f"\nАккаунт: {item['telegram_id']} ({reporter})"
+            f"{related}\nДетали: {item['details'][:500]}"
+            f"\nДата: {item['created_at'][:19]}"
+        )
+    await message.answer("\n".join(lines))
+
+
+@dp.message(Command("referrals"))
+async def referrals_tree_cmd(message: Message):
+    if not is_admin(message):
+        return
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) != 2:
+        await message.answer("Формат: /referrals TELEGRAM_ID")
+        return
+    try:
+        root_id = int(parts[1].strip())
+    except ValueError:
+        await message.answer("TELEGRAM_ID должен быть числом.")
+        return
+    tree = await get_referral_tree(root_id, max_depth=3)
+    if not tree:
+        await message.answer("Пользователь не найден.")
+        return
+    lines = [f"🌳 Реферальное дерево пользователя {root_id} (до 3 уровней):"]
+    for item in tree:
+        indent = "  " * item["depth"]
+        uname = f"@{item['username']}" if item["username"] else item["first_name"]
+        status = "активирован" if item["is_activated"] else "не активирован"
+        lines.append(
+            f"{indent}• {item['telegram_id']} · {uname} · {status} · "
+            f"{item['balance']} ★"
+        )
+    await message.answer("\n".join(lines))
 
 
 if __name__ == "__main__":

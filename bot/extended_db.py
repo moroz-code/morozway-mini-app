@@ -193,6 +193,54 @@ async def create_submission(user_id, task_id=None, comment_text=None, screenshot
         await db.execute("PRAGMA foreign_keys = ON")
         await db.execute("BEGIN IMMEDIATE")
 
+        # Reject exact screenshot reuse from an existing pending/approved submission.
+        # Rejected and failed submissions remain retryable after the user fixes the proof.
+        digests = [hashlib.sha256(payload).hexdigest() for _name, payload in screenshots]
+        duplicate_digest = next(
+            (digest for digest in digests if digests.count(digest) > 1),
+            None,
+        )
+        duplicate_owner = None
+        duplicate_sid = None
+        if duplicate_digest is None:
+            for digest in digests:
+                existing_hash = await (
+                    await db.execute(
+                        """
+                        SELECT h.telegram_id, h.submission_id
+                        FROM submission_image_hashes h
+                        JOIN task_submissions s ON s.id = h.submission_id
+                        WHERE h.sha256_hash = ?
+                          AND s.status IN ('pending', 'approved')
+                        LIMIT 1
+                        """,
+                        (digest,),
+                    )
+                ).fetchone()
+                if existing_hash:
+                    duplicate_digest = digest
+                    duplicate_owner = int(existing_hash[0])
+                    duplicate_sid = int(existing_hash[1])
+                    break
+
+        if duplicate_digest is not None:
+            report_details = (
+                f"Повторный SHA-256 скриншота {duplicate_digest}; "
+                f"предыдущая заявка #{duplicate_sid if duplicate_sid is not None else 'в этой же отправке'}."
+            )
+            await db.execute(
+                """
+                INSERT INTO fraud_reports
+                (telegram_id, related_user_id, category, severity, details, status, created_at)
+                VALUES (?, ?, 'duplicate_screenshot', 'high', ?, 'open', ?)
+                """,
+                (user_id, duplicate_owner, report_details, now),
+            )
+            await db.commit()
+            raise ValueError(
+                "Обнаружен повторный скриншот. Заявка не отправлена; случай передан администратору."
+            )
+
         cur = await db.execute(
             "SELECT id FROM task_submissions WHERE telegram_id=? AND status='pending' LIMIT 1",
             (user_id,)

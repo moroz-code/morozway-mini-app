@@ -289,9 +289,14 @@ async def get_user_stats(telegram_id):
             SELECT
                 balance,
                 referral_code,
-                (SELECT COUNT(*) FROM users
-                 WHERE referred_by = users_main.telegram_id
-                 AND is_activated = 1)
+                (SELECT COUNT(*) FROM users AS invitees
+                 WHERE invitees.referred_by = users_main.telegram_id
+                 AND invitees.is_activated = 1
+                 AND NOT EXISTS (
+                     SELECT 1 FROM transactions AS reversals
+                     WHERE reversals.operation_key =
+                           'referral_reversal:' || invitees.telegram_id
+                 ))
             FROM users AS users_main
             WHERE telegram_id = ?
         """, (telegram_id,))
@@ -304,7 +309,7 @@ async def get_user_stats(telegram_id):
         cursor = await db.execute("""
             SELECT COALESCE(SUM(amount), 0)
             FROM transactions
-            WHERE telegram_id = ? AND operation = 'referral'
+            WHERE telegram_id = ? AND operation IN ('referral', 'referral_reversal')
         """, (telegram_id,))
 
         earned = (await cursor.fetchone())[0]
@@ -482,10 +487,26 @@ async def create_captcha_challenge(user_id: int, ttl_seconds: int = 120, max_att
 
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute("PRAGMA foreign_keys = ON")
-        await db.execute(
-            "DELETE FROM captcha_challenges WHERE user_id = ? AND (used_at IS NOT NULL OR expires_at < ?)",
-            (user_id, now_ts),
-        )
+        active = await (
+            await db.execute(
+                """
+                SELECT token, question, options_json, expires_at, max_attempts
+                FROM captcha_challenges
+                WHERE user_id = ? AND used_at IS NULL AND expires_at >= ?
+                ORDER BY created_at DESC LIMIT 1
+                """,
+                (user_id, now_ts),
+            )
+        ).fetchone()
+        if active:
+            return {
+                "token": active[0],
+                "question": active[1],
+                "options": json.loads(active[2]),
+                "expires_in": max(0, int(float(active[3]) - now_ts)),
+                "max_attempts": int(active[4]),
+            }
+        await db.execute("DELETE FROM captcha_challenges WHERE user_id = ?", (user_id,))
         await db.execute(
             """
             INSERT INTO captcha_challenges
@@ -708,6 +729,182 @@ async def record_fraud_report(
         )
         await db.commit()
         return int(cur.lastrowid)
+
+
+
+async def revoke_referral_reward(invitee_id: int, reason: str) -> dict:
+    """Однократно отзывает награду пригласившего после подтверждённой отписки."""
+    now_iso = datetime.now(timezone.utc).isoformat()
+    invitee_id = int(invitee_id)
+    reason_clean = str(reason or "Отписка от обязательного канала").strip()[:500]
+
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("PRAGMA foreign_keys = ON")
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            row = await (
+                await db.execute(
+                    "SELECT referred_by FROM users WHERE telegram_id = ?",
+                    (invitee_id,),
+                )
+            ).fetchone()
+            if not row or row[0] is None:
+                await db.rollback()
+                return {"ok": False, "error": "no_referrer"}
+
+            referrer_id = int(row[0])
+            reward = await (
+                await db.execute(
+                    """
+                    SELECT amount FROM transactions
+                    WHERE telegram_id = ? AND operation_key = ?
+                    """,
+                    (referrer_id, f"referral:{invitee_id}"),
+                )
+            ).fetchone()
+            if not reward or int(reward[0]) <= 0:
+                await db.rollback()
+                return {"ok": False, "error": "reward_not_found"}
+
+            reversal_key = f"referral_reversal:{invitee_id}"
+            existing = await (
+                await db.execute(
+                    "SELECT id FROM transactions WHERE operation_key = ?",
+                    (reversal_key,),
+                )
+            ).fetchone()
+            if existing:
+                await db.rollback()
+                return {"ok": False, "error": "already_reversed"}
+
+            amount = int(reward[0])
+            await db.execute(
+                """
+                INSERT INTO transactions
+                (telegram_id, amount, operation, description, operation_key, created_at)
+                VALUES (?, ?, 'referral_reversal', ?, ?, ?)
+                """,
+                (
+                    referrer_id,
+                    -amount,
+                    f"Отзыв награды за отписку приглашённого пользователя {invitee_id}: {reason_clean}",
+                    reversal_key,
+                    now_iso,
+                ),
+            )
+            await db.execute(
+                "UPDATE users SET balance = balance - ? WHERE telegram_id = ?",
+                (amount, referrer_id),
+            )
+            await db.execute(
+                """
+                INSERT INTO fraud_reports
+                (telegram_id, related_user_id, category, severity, details, status, created_at)
+                VALUES (?, ?, 'referral_reward_reversed', 'medium', ?, 'open', ?)
+                """,
+                (invitee_id, referrer_id, reason_clean, now_iso),
+            )
+            balance_row = await (
+                await db.execute(
+                    "SELECT balance FROM users WHERE telegram_id = ?",
+                    (referrer_id,),
+                )
+            ).fetchone()
+            await db.commit()
+            return {
+                "ok": True,
+                "referrer_id": referrer_id,
+                "invitee_id": invitee_id,
+                "amount": amount,
+                "balance": int(balance_row[0]) if balance_row else 0,
+            }
+        except Exception:
+            await db.rollback()
+            raise
+
+
+async def get_referral_tree(root_user_id: int, max_depth: int = 3) -> list[dict]:
+    depth_limit = max(1, min(5, int(max_depth)))
+    async with aiosqlite.connect(DB_PATH) as db:
+        rows = await (
+            await db.execute(
+                """
+                WITH RECURSIVE referral_tree(
+                    telegram_id, username, first_name, is_activated, balance,
+                    referred_by, depth, path
+                ) AS (
+                    SELECT telegram_id, username, first_name, is_activated,
+                           balance, referred_by, 0,
+                           printf(',%d,', telegram_id)
+                    FROM users WHERE telegram_id = ?
+                    UNION ALL
+                    SELECT u.telegram_id, u.username, u.first_name,
+                           u.is_activated, u.balance, u.referred_by,
+                           t.depth + 1,
+                           t.path || printf('%d,', u.telegram_id)
+                    FROM users u
+                    JOIN referral_tree t ON u.referred_by = t.telegram_id
+                    WHERE t.depth < ?
+                      AND instr(t.path, printf(',%d,', u.telegram_id)) = 0
+                )
+                SELECT telegram_id, username, first_name, is_activated,
+                       balance, referred_by, depth
+                FROM referral_tree
+                ORDER BY depth, telegram_id
+                """,
+                (int(root_user_id), depth_limit),
+            )
+        ).fetchall()
+    return [
+        {
+            "telegram_id": int(row[0]),
+            "username": row[1] or "",
+            "first_name": row[2] or "Пользователь",
+            "is_activated": bool(row[3]),
+            "balance": int(row[4] or 0),
+            "referred_by": int(row[5]) if row[5] is not None else None,
+            "depth": int(row[6]),
+        }
+        for row in rows
+    ]
+
+
+async def list_fraud_reports(limit: int = 10) -> list[dict]:
+    safe_limit = max(1, min(50, int(limit)))
+    async with aiosqlite.connect(DB_PATH) as db:
+        rows = await (
+            await db.execute(
+                """
+                SELECT r.id, r.telegram_id, r.related_user_id, r.category,
+                       r.severity, r.details, r.status, r.created_at,
+                       u.username, u.first_name, v.username, v.first_name
+                FROM fraud_reports r
+                LEFT JOIN users u ON u.telegram_id = r.telegram_id
+                LEFT JOIN users v ON v.telegram_id = r.related_user_id
+                WHERE r.status = 'open'
+                ORDER BY r.id DESC
+                LIMIT ?
+                """,
+                (safe_limit,),
+            )
+        ).fetchall()
+    return [
+        {
+            "id": int(row[0]),
+            "telegram_id": int(row[1]),
+            "related_user_id": int(row[2]) if row[2] is not None else None,
+            "category": row[3],
+            "severity": row[4],
+            "details": row[5],
+            "status": row[6],
+            "created_at": row[7],
+            "username": row[8] or "",
+            "first_name": row[9] or "Пользователь",
+            "related_username": row[10] or "",
+            "related_first_name": row[11] or "",
+        }
+        for row in rows
+    ]
 
 
 async def create_withdrawal_request(

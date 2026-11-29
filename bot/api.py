@@ -387,13 +387,25 @@ async def captcha_new(request):
             },
             status=403,
         )
+    if await get_user_active(user_id):
+        return web.json_response({"ok": True, "already_activated": True})
     challenge = await create_captcha_challenge(user_id)
-    return web.json_response({"ok": True, "challenge": challenge})
+    return web.json_response({"ok": True, "already_activated": False, "challenge": challenge})
 
 
 async def captcha_verify(request):
     user = await _auth_basic_user(request)
     user_id = int(user["id"])
+    missing = await check_user_subscriptions(request.app["bot"], user_id)
+    if missing:
+        return web.json_response(
+            {
+                "ok": False,
+                "error": "subscriptions_missing",
+                "missing": [{"title": t, "invite_link": l} for t, l in missing],
+            },
+            status=403,
+        )
     try:
         payload = await request.json()
     except Exception:
