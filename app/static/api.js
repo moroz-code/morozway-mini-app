@@ -1,7 +1,7 @@
 (() => {
   const base = String(window.MOROZWAY_API_URL || "").replace(/\/+$/, "");
-  const SESSION_INIT_KEY = "morozway_tg_init_data";
   let lastData = null;
+  let minimumWithdrawAmount = 10;
   let selectedTaskId = null;
   let selectedTask = null;
   let casesCache = [];
@@ -13,16 +13,7 @@
     if (tg && typeof tg.ready === "function") {
       try { tg.ready(); } catch {}
     }
-    const live = String(tg?.initData || "").trim();
-    if (live) {
-      try { sessionStorage.setItem(SESSION_INIT_KEY, live); } catch {}
-      return live;
-    }
-    try {
-      const saved = String(sessionStorage.getItem(SESSION_INIT_KEY) || "").trim();
-      if (saved) return saved;
-    } catch {}
-    return "";
+    return String(tg?.initData || "").trim();
   }
 
   function escapeHTML(value) {
@@ -91,6 +82,26 @@
   }
 
   function applyData(data) {
+    const verifiedId = Number(data?.user?.id);
+    const liveId = Number(window.Telegram?.WebApp?.initDataUnsafe?.user?.id || 0);
+    if (!Number.isSafeInteger(verifiedId) || verifiedId <= 0 || (liveId && liveId !== verifiedId)) {
+      throw new Error("Сервер не подтвердил Telegram ID. Персональные данные не загружены.");
+    }
+
+    const previousId = Number(window.MOROZWAY_VERIFIED_USER_ID || 0);
+    if (previousId !== verifiedId) {
+      if (typeof window.MOROZWAY_RESET_ACCOUNT_STATE === "function") {
+        window.MOROZWAY_RESET_ACCOUNT_STATE();
+      }
+      casesCache = [];
+      selectedCaseId = null;
+      selectedTaskId = null;
+      selectedTask = null;
+    }
+    window.MOROZWAY_VERIFIED_USER_ID = verifiedId;
+    if (typeof window.MOROZWAY_SET_VERIFIED_USER_ID === "function") {
+      window.MOROZWAY_SET_VERIFIED_USER_ID(verifiedId);
+    }
     lastData = data;
 
     const profileName = document.getElementById("profileName");
@@ -201,24 +212,51 @@
   }
 
   function getAvailableTasks() {
-    if (Array.isArray(lastData?.tasks) && lastData.tasks.length) {
-      return lastData.tasks;
-    }
-    return [{
-      id: 1,
-      title: window.commentTaskConfig?.title || "Рассылка комментариев",
-      reward: Number(lastData?.task?.reward ?? window.commentTaskConfig?.reward ?? 2),
-      required_screenshots: Number(lastData?.task?.required_screenshots ?? window.commentTaskConfig?.requiredScreenshots ?? 10),
-      description: lastData?.task?.description || window.commentTaskConfig?.description || "Выполни задание и отправь доказательства на проверку.",
-      comment: lastData?.task?.comment || window.commentTaskConfig?.commentText || ""
-    }];
+    return Array.isArray(lastData?.tasks)
+      ? lastData.tasks.filter(task => task && Number.isSafeInteger(Number(task.id)) && Number(task.id) > 0)
+      : [];
   }
 
   function renderTasks() {
-    const container = document.getElementById("morozwayTaskList");
-    if (container) {
-      container.innerHTML = "";
+    const container = ensureTaskContainer();
+    if (!container) return;
+    container.replaceChildren();
+
+    const tasks = getAvailableTasks();
+    if (!tasks.length) {
+      const empty = document.createElement("p");
+      empty.className = "task-empty";
+      empty.style.cssText = "padding:16px;text-align:center;color:var(--text-muted);font-size:13px";
+      empty.textContent = lastData
+        ? "Сейчас нет активных заданий."
+        : "Открой Mini App через Telegram, чтобы загрузить задания.";
+      container.appendChild(empty);
+      return;
     }
+
+    tasks.forEach(task => {
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = "task-item";
+      card.style.cssText = "display:flex;width:100%;text-align:left;margin:8px 0;cursor:pointer";
+      const icon = document.createElement("span");
+      icon.className = "task-item-icon";
+      icon.textContent = "💬";
+      const body = document.createElement("span");
+      body.className = "task-item-body";
+      const title = document.createElement("b");
+      title.textContent = String(task.title || "Задание");
+      const details = document.createElement("small");
+      details.textContent = "+" + Math.max(0, Number(task.reward) || 0) +
+        " ★ · " + Math.max(1, Number(task.required_screenshots) || 1) + " скринш.";
+      body.append(title, details);
+      const arrow = document.createElement("span");
+      arrow.className = "task-item-arrow";
+      arrow.textContent = "›";
+      card.append(icon, body, arrow);
+      card.addEventListener("click", () => selectTask(task));
+      container.appendChild(card);
+    });
   }
 
   function selectTask(task) {
@@ -226,6 +264,7 @@
     selectedTask = task;
 
     window.commentTaskConfig = {
+      taskId: Number(task.id),
       title: task.title,
       reward: Number(task.reward),
       requiredScreenshots: Number(task.required_screenshots),
@@ -536,7 +575,8 @@
         throw new Error(await parseError(response));
       }
       const data = await response.json();
-      const minAmt = Number(data.min_amount || 25);
+      minimumWithdrawAmount = Math.max(1, Math.floor(Number(data.min_amount) || 10));
+      const minAmt = minimumWithdrawAmount;
 
       if (noteEl) {
         noteEl.textContent = `Минимум: ${minAmt} ★. Если на боте хватает звёзд — подарок уходит сразу.`;
@@ -621,8 +661,8 @@
         const amount = Number(amountInput?.value || 0);
         const destination = String(destEl?.value || "").trim();
 
-        if (!Number.isFinite(amount) || amount < 25) {
-          if (status) status.textContent = "Минимальная сумма вывода: 25 ★.";
+        if (!Number.isSafeInteger(amount) || amount < minimumWithdrawAmount) {
+          if (status) status.textContent = "Минимальная сумма вывода: " + minimumWithdrawAmount + " ★.";
           return;
         }
         if (!destination) {
@@ -651,14 +691,12 @@
             throw new Error(res.message || res.error || "Ошибка создания заявки");
           }
 
-          const currentBal = typeof balance !== "undefined" ? Number(balance) : Number(lastData?.stats?.balance || 0);
-          syncBalance(Math.max(0, currentBal - Number(res.amount || amount)));
-
           if (amountInput) amountInput.value = "";
           screen.querySelectorAll(".withdraw-amount").forEach(b => b.classList.remove("is-selected"));
           if (status) {
-            status.textContent = `✅ Заявка #${res.withdrawal_id} на ${res.amount} ★ создана!`;
+            status.textContent = `✅ Заявка #${res.withdrawal_id} на ${res.amount} ★ создана и отправлена владельцу на обработку.`;
           }
+          await refresh();
           await loadWithdrawals();
         } catch (error) {
           if (status) status.textContent = error.message;
@@ -748,60 +786,57 @@
       const button = document.getElementById("submitCommentTask");
       const input = document.getElementById("commentScreenshots");
       const notice = document.getElementById("commentSubmitNotice");
-      if (!button || !input || !notice) return;
+      const preview = document.getElementById("commentPreview");
+      const counter = document.getElementById("screenshotCounter");
+      if (!button || !input || !notice || !preview || !counter) return;
 
       const config = window.commentTaskConfig || {};
-      const required = Number(config.requiredScreenshots || 1);
-
+      const required = Math.max(1, Math.min(20, Math.floor(Number(config.requiredScreenshots) || 1)));
       const reward = document.getElementById("commentReward");
       const description = document.getElementById("commentDescription");
       const comment = document.getElementById("commentText");
-      const counter = document.getElementById("screenshotCounter");
 
       if (reward) reward.textContent = "+" + Number(config.reward || 0) + " ★";
       if (description) description.textContent = config.description || "";
       if (comment) comment.textContent = config.commentText || "";
-      if (counter) counter.textContent = "Выбрано: 0 из " + required;
-
+      counter.textContent = "Выбрано: 0 из " + required;
+      counter.style.display = "block";
       input.value = "";
-      input.style.display = "none";
-      if (counter) counter.style.display = "none";
-      document.getElementById("commentPreview").innerHTML = "";
-      button.disabled = true;
-      notice.textContent = "";
+      input.style.display = "block";
+      preview.replaceChildren();
+      notice.textContent = config.taskId
+        ? "Выбери ровно " + required + " скриншотов. Каждый файл — не более 5 МБ."
+        : "Не удалось определить задание. Вернись к списку и выбери его снова.";
+      button.textContent = "Отправить на проверку";
+      button.disabled = !config.taskId;
 
       input.onchange = () => {
         const files = Array.from(input.files || []);
-        const currentRequired = Number(
-          window.commentTaskConfig?.requiredScreenshots || 1
-        );
-        const preview = document.getElementById("commentPreview");
-        preview.innerHTML = "";
-
-        files.slice(0, currentRequired).forEach(file => {
+        preview.replaceChildren();
+        files.slice(0, required).forEach(file => {
           if (!file.type.startsWith("image/")) return;
           const img = document.createElement("img");
           img.src = URL.createObjectURL(file);
-          img.style.width = "100%";
-          img.style.borderRadius = "10px";
+          img.alt = "Предпросмотр доказательства";
+          img.style.cssText = "width:100%;border-radius:10px;object-fit:cover";
           preview.appendChild(img);
         });
-
-        counter.textContent =
-          `Выбрано: ${files.length} из ${currentRequired}`;
-
-        button.disabled =
-          files.length !== currentRequired ||
-          files.some(file => !file.type.startsWith("image/"));
+        const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
+        const valid = files.length === required &&
+          files.every(file => file.type.startsWith("image/") && file.size <= 5 * 1024 * 1024) &&
+          totalBytes <= 45 * 1024 * 1024;
+        counter.textContent = "Выбрано: " + files.length + " из " + required;
+        notice.textContent = valid
+          ? "Доказательства готовы к отправке."
+          : "Нужно выбрать ровно " + required + " изображений; лимит 5 МБ на файл.";
+        button.disabled = !valid || !config.taskId;
       };
 
       const copyButton = document.getElementById("copyCommentButton");
       if (copyButton) {
         copyButton.onclick = async () => {
           try {
-            await navigator.clipboard.writeText(
-              window.commentTaskConfig?.commentText || ""
-            );
+            await navigator.clipboard.writeText(config.commentText || "");
             notice.textContent = "Текст скопирован!";
           } catch {
             notice.textContent = "Не удалось скопировать текст.";
@@ -809,26 +844,33 @@
         };
       }
 
-      if (counter) {
-        counter.textContent =
-          "Доказательства принимаются в боте: отправь скриншоты напрямую в чат с ботом.";
-      }
-      button.disabled = false;
-      button.textContent = "Открыть бота для отправки фото";
-
-      button.onclick = () => {
-        notice.textContent =
-          "Открой чат с ботом в Telegram и отправь туда скриншоты выполненного задания — администратор получит их вместе с твоими данными.";
-        const tg = window.Telegram?.WebApp;
-        const botUsername = String(window.MOROZWAY_BOT_USERNAME || "").replace(/^@/, "");
-        if (botUsername && tg && typeof tg.openTelegramLink === "function") {
-          try {
-            tg.openTelegramLink(`https://t.me/${botUsername}`);
-            return;
-          } catch {}
+      button.onclick = async () => {
+        const files = Array.from(input.files || []);
+        if (!config.taskId || files.length !== required) {
+          notice.textContent = "Проверь задание и количество скриншотов.";
+          return;
         }
-        if (tg && typeof tg.close === "function") {
-          try { tg.close(); } catch {}
+        const form = new FormData();
+        form.append("task_id", String(config.taskId));
+        if (config.commentText) form.append("comment", String(config.commentText));
+        files.forEach((file, index) => form.append("screenshots", file, file.name || ("proof_" + (index + 1) + ".jpg")));
+
+        button.disabled = true;
+        button.textContent = "Отправляем...";
+        notice.textContent = "Отправляем доказательства администратору...";
+        try {
+          const response = await api("/api/submit", { method: "POST", body: form });
+          if (!response.ok) throw new Error(await parseError(response));
+          const result = await response.json();
+          notice.textContent = "Заявка #" + result.submission_id + " отправлена на проверку.";
+          input.value = "";
+          preview.replaceChildren();
+          counter.textContent = "Доказательства отправлены.";
+          button.textContent = "Отправлено";
+        } catch (error) {
+          notice.textContent = error.message || "Не удалось отправить доказательства.";
+          button.disabled = false;
+          button.textContent = "Повторить отправку";
         }
       };
     };
