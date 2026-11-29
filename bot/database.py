@@ -289,9 +289,14 @@ async def get_user_stats(telegram_id):
             SELECT
                 balance,
                 referral_code,
-                (SELECT COUNT(*) FROM users
-                 WHERE referred_by = users_main.telegram_id
-                 AND is_activated = 1)
+                (SELECT COUNT(*) FROM users AS invitees
+                 WHERE invitees.referred_by = users_main.telegram_id
+                 AND invitees.is_activated = 1
+                 AND NOT EXISTS (
+                     SELECT 1 FROM transactions AS reversals
+                     WHERE reversals.operation_key =
+                           'referral_reversal:' || invitees.telegram_id
+                 ))
             FROM users AS users_main
             WHERE telegram_id = ?
         """, (telegram_id,))
@@ -304,7 +309,7 @@ async def get_user_stats(telegram_id):
         cursor = await db.execute("""
             SELECT COALESCE(SUM(amount), 0)
             FROM transactions
-            WHERE telegram_id = ? AND operation = 'referral'
+            WHERE telegram_id = ? AND operation IN ('referral', 'referral_reversal')
         """, (telegram_id,))
 
         earned = (await cursor.fetchone())[0]
