@@ -121,6 +121,13 @@
     }
 
     syncBalance(data.stats?.balance ?? 0);
+    if (Array.isArray(data.case_history) && typeof caseHistory !== "undefined") {
+      caseHistory = data.case_history.map(item => ({
+        prize: String(item.prize || "Награда"),
+        date: String(item.created_at || "").replace("T", " ").slice(0, 16)
+      }));
+      if (typeof renderCaseHistory === "function") renderCaseHistory();
+    }
 
     const friendsCount = Number(data.stats?.referral_count || 0);
     const homeFriends = document.getElementById("homeFriends");
@@ -246,15 +253,27 @@
       body.className = "task-item-body";
       const title = document.createElement("b");
       title.textContent = String(task.title || "Задание");
+      const status = String(task.user_status || "available");
+      const statusLabels = {
+        pending: "На проверке",
+        completed: "Уже выполнено",
+        limit_reached: "Лимит выполнений исчерпан",
+        rejected: "Отклонено — можно отправить повторно",
+        available: "Доступно"
+      };
       const details = document.createElement("small");
       details.textContent = "+" + Math.max(0, Number(task.reward) || 0) +
-        " ★ · " + Math.max(1, Number(task.required_screenshots) || 1) + " скринш.";
+        " ★ · " + Math.max(1, Number(task.required_screenshots) || 1) +
+        " скринш. · " + (statusLabels[status] || "Доступно");
       body.append(title, details);
       const arrow = document.createElement("span");
       arrow.className = "task-item-arrow";
-      arrow.textContent = "›";
+      arrow.textContent = ["pending", "completed", "limit_reached"].includes(status) ? "✓" : "›";
       card.append(icon, body, arrow);
-      card.addEventListener("click", () => selectTask(task));
+      const unavailable = ["pending", "completed", "limit_reached"].includes(status);
+      card.disabled = unavailable;
+      if (unavailable) card.style.opacity = "0.62";
+      else card.addEventListener("click", () => selectTask(task));
       container.appendChild(card);
     });
   }
@@ -463,22 +482,7 @@
           : `🎉 Выпало: ${rewardTitle}! Спасибо за прокрут, в скором времени выведем.`;
       }
 
-      if (!emptyHit) {
-        const tgUser = lastData?.user || window.Telegram?.WebApp?.initDataUnsafe?.user || {};
-        const who = tgUser.username
-          ? `@${tgUser.username}`
-          : (tgUser.first_name || `ID ${tgUser.id || ""}`);
-        api("/api/submit", {
-          method: "POST",
-          body: {
-            kind: "case_win_notify",
-            case_title: activeCase.title,
-            reward_title: rewardTitle,
-            user_label: who,
-            telegram_id: tgUser.id || null
-          }
-        }).catch(() => {});
-      }
+      await refresh();
     } catch (error) {
       if (resultNotice) {
         resultNotice.textContent = error.message;
