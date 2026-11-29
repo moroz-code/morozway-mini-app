@@ -76,24 +76,38 @@
   ];
   const popover = document.getElementById("themePopover");
   const trigger = document.querySelector(".theme-trigger");
+  let verifiedTelegramId = "";
 
-  const applyTheme = (theme) => {
+  const applyTheme = (theme, persist = true) => {
     const value = allowedThemes.includes(theme) ? theme : "mono";
     root.dataset.theme = value;
     themeButtons.forEach(btn =>
       btn.classList.toggle("is-active", btn.dataset.theme === value)
     );
-    try {
-      localStorage.setItem("morozway_theme", value);
-    } catch (_) {}
+    if (persist && verifiedTelegramId) {
+      try {
+        localStorage.setItem("morozway_theme_" + verifiedTelegramId, value);
+      } catch (_) {}
+    }
   };
 
-  let savedTheme = "mono";
-  try {
-    savedTheme = localStorage.getItem("morozway_theme") || "mono";
+  // До ответа /api/me тема всегда нейтральная: чужие локальные настройки не читаются.
+  applyTheme("mono", false);
+  window.MOROZWAY_SET_VERIFIED_USER_ID = (telegramId) => {
+    const id = Number(telegramId);
+    if (!Number.isSafeInteger(id) || id <= 0) return;
+    verifiedTelegramId = String(id);
+    let savedTheme = "mono";
+    try {
+      savedTheme = localStorage.getItem("morozway_theme_" + verifiedTelegramId) || "mono";
+    } catch (_) {}
     if (savedTheme === "red") savedTheme = "mono";
-  } catch (_) {}
-  applyTheme(savedTheme);
+    applyTheme(savedTheme, false);
+  };
+  window.MOROZWAY_CLEAR_VERIFIED_USER = () => {
+    verifiedTelegramId = "";
+    applyTheme("mono", false);
+  };
 
   themeButtons.forEach(btn =>
     btn.addEventListener("click", () => {
