@@ -219,28 +219,24 @@ function renderCaseHistory() {
 }
 
 function saveGameData() {
-  localStorage.setItem("morozway_balance", String(balance));
-  localStorage.setItem("morozway_history", JSON.stringify(caseHistory));
+  // Персональные баланс и история берутся только с сервера после Telegram-авторизации.
 }
 
 function loadGameData() {
-  const savedBalance = localStorage.getItem("morozway_balance");
-  const savedHistory = localStorage.getItem("morozway_history");
-  if (savedBalance !== null) {
-    balance = Math.max(0, Number(savedBalance) || 0);
-  }
-  if (savedHistory !== null) {
-    try {
-      const parsed = JSON.parse(savedHistory);
-      if (Array.isArray(parsed)) caseHistory = parsed;
-    } catch (e) {
-      caseHistory = [];
-    }
-  }
+  balance = 0;
+  caseHistory = [];
   updateBalance();
   renderCaseHistory();
 }
 
+function resetAccountState() {
+  balance = 0;
+  caseHistory = [];
+  updateBalance();
+  renderCaseHistory();
+}
+
+window.MOROZWAY_RESET_ACCOUNT_STATE = resetAccountState;
 loadGameData();
 
 /* ========== PROFILE ========== */
