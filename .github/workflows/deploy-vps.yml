@@ -1,0 +1,57 @@
+name: Deploy MOROZWAY backend to VPS
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: morozway-vps-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout main release
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Validate backend Python syntax
+        run: python -m compileall -q bot
+
+      - name: Create backend-only archive
+        run: |
+          tar --exclude='__pycache__' --exclude='*.pyc' -czf release.tar.gz bot
+          test -s release.tar.gz
+          test "$(stat -c %s release.tar.gz)" -le 52428800
+
+      - name: Configure pinned SSH access
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$VPS_HOST"
+          test -n "$VPS_SSH_KEY"
+          test -n "$VPS_KNOWN_HOSTS"
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" | tr -d '\r' > ~/.ssh/morozway_deploy
+          chmod 600 ~/.ssh/morozway_deploy
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          ssh-keygen -lf ~/.ssh/known_hosts
+
+      - name: Upload archive and deploy
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+        run: |
+          set -euo pipefail
+          SSH_OPTS="-i ~/.ssh/morozway_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o BatchMode=yes"
+          scp -P 22 $SSH_OPTS release.tar.gz "morozway-deploy@${VPS_HOST}:/var/lib/morozway-deploy/incoming/release.tar.gz"
+          ssh -p 22 $SSH_OPTS "morozway-deploy@${VPS_HOST}" \
+            'sudo -n /usr/local/sbin/morozway-deploy-release; rc=$?; rm -f /var/lib/morozway-deploy/incoming/release.tar.gz; exit "$rc"'
