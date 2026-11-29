@@ -215,34 +215,10 @@
   }
 
   function renderTasks() {
-    const container = ensureTaskContainer();
-    if (!container) return;
-
-    const tasks = getAvailableTasks();
-    container.innerHTML = `
-      <h3 style="margin:12px 0">📋 Доступные задания</h3>
-      ${
-        tasks.map(task => `
-          <div class="card" style="padding:16px;margin:10px 0">
-            <h3>${escapeHTML(task.title)}</h3>
-            <p>Награда: <b>+${Number(task.reward)} ⭐</b></p>
-            <p>Скриншотов: ${Number(task.required_screenshots)}</p>
-            <button class="case-spin" data-task-id="${Number(task.id)}">
-              Открыть задание
-            </button>
-          </div>
-        `).join("")
-      }
-    `;
-
-    container.querySelectorAll("[data-task-id]").forEach(button => {
-      button.addEventListener("click", () => {
-        const id = Number(button.dataset.taskId);
-        const task = tasks.find(item => Number(item.id) === id);
-        if (!task) return;
-        selectTask(task);
-      });
-    });
+    const container = document.getElementById("morozwayTaskList");
+    if (container) {
+      container.innerHTML = "";
+    }
   }
 
   function selectTask(task) {
