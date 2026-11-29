@@ -117,8 +117,22 @@
     }
     if (avatarEl && data.user) {
       const label = (data.user.first_name || data.user.username || "?").trim();
-      avatarEl.textContent = label ? label[0].toUpperCase() : "?";
+      avatarEl.replaceChildren();
+      if (data.user.photo_url) {
+        const image = document.createElement("img");
+        image.src = data.user.photo_url;
+        image.alt = "Аватар Telegram";
+        image.referrerPolicy = "no-referrer";
+        image.style.cssText = "width:100%;height:100%;object-fit:cover;border-radius:inherit";
+        avatarEl.appendChild(image);
+      } else avatarEl.textContent = label ? label[0].toUpperCase() : "?";
     }
+    const profileUsername = document.getElementById("profileUsername");
+    if (profileUsername) profileUsername.textContent = data.user.username ? "@" + data.user.username : "Username не указан";
+    const profileReferralLink = document.getElementById("profileReferralLink");
+    if (profileReferralLink && data.referral_link) profileReferralLink.textContent = data.referral_link;
+    const profileReferralEarned = document.getElementById("profileReferralEarned");
+    if (profileReferralEarned) profileReferralEarned.textContent = (Number(data.stats?.referral_earned) || 0) + " ★";
 
     syncBalance(data.stats?.balance ?? 0);
     const friendsCount = Number(data.stats?.referral_count || 0);
@@ -780,95 +794,40 @@
     const original = window.openCommentTasks;
     window.openCommentTasks = function() {
       original();
-
       const button = document.getElementById("submitCommentTask");
-      const input = document.getElementById("commentScreenshots");
       const notice = document.getElementById("commentSubmitNotice");
+      const input = document.getElementById("commentScreenshots");
       const preview = document.getElementById("commentPreview");
       const counter = document.getElementById("screenshotCounter");
-      if (!button || !input || !notice || !preview || !counter) return;
-
-      const config = window.commentTaskConfig || {};
-      const required = Math.max(1, Math.min(20, Math.floor(Number(config.requiredScreenshots) || 1)));
-      const reward = document.getElementById("commentReward");
-      const description = document.getElementById("commentDescription");
-      const comment = document.getElementById("commentText");
-
-      if (reward) reward.textContent = "+" + Number(config.reward || 0) + " ★";
-      if (description) description.textContent = config.description || "";
-      if (comment) comment.textContent = config.commentText || "";
-      counter.textContent = "Выбрано: 0 из " + required;
-      counter.style.display = "block";
-      input.value = "";
-      input.style.display = "block";
-      preview.replaceChildren();
-      notice.textContent = config.taskId
-        ? "Выбери ровно " + required + " скриншотов. Каждый файл — не более 5 МБ."
-        : "Не удалось определить задание. Вернись к списку и выбери его снова.";
+      if (input) input.remove();
+      if (preview) preview.replaceChildren();
+      if (counter) counter.textContent = "Фотографии отправляются в чат с ботом";
+      if (!button || button.dataset.morozwayBound) return;
+      button.dataset.morozwayBound = "1";
+      button.disabled = false;
       button.textContent = "Отправить на проверку";
-      button.disabled = !config.taskId;
-
-      input.onchange = () => {
-        const files = Array.from(input.files || []);
-        preview.replaceChildren();
-        files.slice(0, required).forEach(file => {
-          if (!file.type.startsWith("image/")) return;
-          const img = document.createElement("img");
-          img.src = URL.createObjectURL(file);
-          img.alt = "Предпросмотр доказательства";
-          img.style.cssText = "width:100%;border-radius:10px;object-fit:cover";
-          preview.appendChild(img);
-        });
-        const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
-        const valid = files.length === required &&
-          files.every(file => file.type.startsWith("image/") && file.size <= 5 * 1024 * 1024) &&
-          totalBytes <= 45 * 1024 * 1024;
-        counter.textContent = "Выбрано: " + files.length + " из " + required;
-        notice.textContent = valid
-          ? "Доказательства готовы к отправке."
-          : "Нужно выбрать ровно " + required + " изображений; лимит 5 МБ на файл.";
-        button.disabled = !valid || !config.taskId;
-      };
-
-      const copyButton = document.getElementById("copyCommentButton");
-      if (copyButton) {
-        copyButton.onclick = async () => {
-          try {
-            await navigator.clipboard.writeText(config.commentText || "");
-            notice.textContent = "Текст скопирован!";
-          } catch {
-            notice.textContent = "Не удалось скопировать текст.";
-          }
-        };
-      }
-
       button.onclick = async () => {
-        const files = Array.from(input.files || []);
-        if (!config.taskId || files.length !== required) {
-          notice.textContent = "Проверь задание и количество скриншотов.";
+        const cfg = window.commentTaskConfig || {};
+        if (!Number.isSafeInteger(Number(cfg.taskId)) || Number(cfg.taskId) <= 0) {
+          if (notice) notice.textContent = "Не удалось определить задание. Выбери его снова.";
           return;
         }
-        const form = new FormData();
-        form.append("task_id", String(config.taskId));
-        if (config.commentText) form.append("comment", String(config.commentText));
-        files.forEach((file, index) => form.append("screenshots", file, file.name || ("proof_" + (index + 1) + ".jpg")));
-
         button.disabled = true;
         button.textContent = "Отправляем...";
-        notice.textContent = "Отправляем доказательства администратору...";
         try {
-          const response = await api("/api/submit", { method: "POST", body: form });
+          const response = await api("/api/submit/start", {
+            method: "POST",
+            body: { task_id: Number(cfg.taskId), comment: String(cfg.commentText || "") }
+          });
           if (!response.ok) throw new Error(await parseError(response));
           const result = await response.json();
-          notice.textContent = "Заявка #" + result.submission_id + " отправлена на проверку.";
-          input.value = "";
-          preview.replaceChildren();
-          counter.textContent = "Доказательства отправлены.";
-          button.textContent = "Отправлено";
+          if (!result.ok) throw new Error(result.message || "Не удалось начать отправку");
+          if (notice) notice.textContent = "Бот написал тебе в Telegram. Отправь фотографии прямо в чат.";
+          if (window.Telegram?.WebApp?.close) window.Telegram.WebApp.close();
         } catch (error) {
-          notice.textContent = error.message || "Не удалось отправить доказательства.";
+          if (notice) notice.textContent = error.message || "Не удалось начать отправку.";
           button.disabled = false;
-          button.textContent = "Повторить отправку";
+          button.textContent = "Повторить";
         }
       };
     };
