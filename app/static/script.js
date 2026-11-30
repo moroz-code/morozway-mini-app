@@ -447,32 +447,7 @@ function openTasks() {
         <div class="screen-balance-pill"><span id="tasksTopBalance">0</span> ★</div>
       </div>
 
-      <div class="tasks-list">
-        <button type="button" class="task-item" onclick="openTaskCategory('comments')">
-          <span class="task-item-icon">💬</span>
-          <span class="task-item-body">
-            <b>Рассылка комментариев</b>
-            <small>1 шт.</small>
-          </span>
-          <span class="task-item-arrow">›</span>
-        </button>
-        <button type="button" class="task-item" onclick="openTaskCategory('subs')">
-          <span class="task-item-icon">📣</span>
-          <span class="task-item-body">
-            <b>Подписки</b>
-            <small>10 шт.</small>
-          </span>
-          <span class="task-item-arrow">›</span>
-        </button>
-        <button type="button" class="task-item" onclick="openTaskCategory('boosts')">
-          <span class="task-item-icon">🚀</span>
-          <span class="task-item-body">
-            <b>Бусты на канал</b>
-            <small>1 шт.</small>
-          </span>
-          <span class="task-item-arrow">›</span>
-        </button>
-      </div>
+      <p class="task-empty" style="padding:10px 4px;color:var(--text-muted);font-size:13px">Задания загружаются с сервера. Награда начисляется после проверки.</p>
 
       <div id="morozwayTaskList"></div>
     `;
@@ -504,16 +479,15 @@ function openTaskCategory(category) {
   }
 }
 
-window.commentTaskConfig = {
-  title: "Рассылка комментариев",
-  reward: 2,
-  requiredScreenshots: 10,
-  description: "Выполни задание по инструкции и приложи скриншоты для проверки.",
-  commentText: "Здесь будет текст комментария, который задаёт администратор.",
-  imageUrl: ""
-};
+window.commentTaskConfig = null;
 
 function openCommentTasks() {
+  const config = window.commentTaskConfig;
+  if (!config || !Number.isSafeInteger(Number(config.taskId)) || Number(config.taskId) <= 0) {
+    const notice = document.getElementById("notice");
+    if (notice) notice.textContent = "Сначала выбери активное задание из списка.";
+    return;
+  }
   let screen = document.getElementById("commentTaskScreen");
 
   if (!screen) {
