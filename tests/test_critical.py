@@ -453,6 +453,26 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await extended_db.get_pending_task_submission(450))
         self.assertFalse(await extended_db.clear_pending_task_submission(450))
 
+    async def test_other_tasks_are_locked_while_user_has_pending_review(self):
+        first_task = await extended_db.create_task("Первое", "", "", 2, 1)
+        second_task = await extended_db.create_task("Второе", "", "", 2, 1)
+        sid = await extended_db.create_submission(701, first_task, screenshots=[])
+        self.assertIsNotNone(sid)
+        tasks = await extended_db.get_tasks_for_user(701)
+        by_id = {task["id"]: task for task in tasks}
+        self.assertEqual(by_id[first_task]["user_status"], "pending")
+        self.assertEqual(by_id[second_task]["user_status"], "pending_other")
+
+    async def test_pending_photo_session_cannot_start_during_review(self):
+        task_id = await extended_db.create_task("Ожидает проверки", "", "", 2, 1)
+        sid = await extended_db.create_submission(702, task_id, screenshots=[])
+        self.assertIsNotNone(sid)
+        created = await extended_db.create_pending_task_submission(
+            702, task_id, "Ожидает проверки", 2, 1
+        )
+        self.assertFalse(created)
+        self.assertTrue(await extended_db.has_pending_submission(702))
+
     async def test_global_task_limit_reserves_slots_for_pending_submissions(self):
         task_id = await extended_db.create_task(
             "Ограниченное задание", "Описание", "Инструкция", 2, 1

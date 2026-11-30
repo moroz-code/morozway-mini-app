@@ -653,6 +653,8 @@ async def get_tasks_for_user(user_id: int, active_only: bool = True) -> list[dic
             )
         ).fetchall()
 
+        has_pending_submission = any(st == "pending" for _tid, st, _rej, _sid in sub_rows)
+
         app_rows = await (
             await db.execute(
                 """
@@ -693,6 +695,8 @@ async def get_tasks_for_user(user_id: int, active_only: bool = True) -> list[dic
 
         if latest and latest["status"] == "pending":
             user_status = "pending"
+        elif has_pending_submission:
+            user_status = "pending_other"
         elif per_u_lim > 0 and u_used >= per_u_lim:
             user_status = "completed"
         elif max_comp > 0 and g_reserved >= max_comp:
@@ -720,12 +724,32 @@ async def get_tasks_for_user(user_id: int, active_only: bool = True) -> list[dic
 
 
 
+async def has_pending_submission(user_id: int) -> bool:
+    async with aiosqlite.connect(DB_PATH) as db:
+        row = await (
+            await db.execute(
+                "SELECT 1 FROM task_submissions WHERE telegram_id=? AND status='pending' LIMIT 1",
+                (int(user_id),),
+            )
+        ).fetchone()
+        return row is not None
+
+
 async def create_pending_task_submission(user_id, task_id, task_title, task_reward, required, comment_text=None):
     """Создаёт постоянную сессию сбора фото; Telegram ID — уникальный ключ."""
     now = datetime.now(timezone.utc).isoformat()
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute("PRAGMA foreign_keys = ON")
         await db.execute("BEGIN IMMEDIATE")
+        pending_review = await (
+            await db.execute(
+                "SELECT 1 FROM task_submissions WHERE telegram_id=? AND status='pending' LIMIT 1",
+                (int(user_id),),
+            )
+        ).fetchone()
+        if pending_review:
+            await db.rollback()
+            return False
         try:
             await db.execute("""
                 INSERT INTO pending_task_submissions
