@@ -220,6 +220,17 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
                     p.rmdir()
             extended_db.SUBMISSIONS_DIR.rmdir()
 
+    async def test_user_stats_include_real_days_in_bot_and_filter_blocked_referrals(self):
+        owner = await database.register_user(810, "owner", "Owner")
+        invited = await database.register_user(811, "invited", "Invited", referral_code=owner["referral_code"])
+        await database.activate_user(811)
+        stats = await database.get_user_stats(810)
+        self.assertEqual(stats["referral_count"], 1)
+        self.assertGreaterEqual(stats["days_in_bot"], 1)
+        await database.block_user(811)
+        stats_after_block = await database.get_user_stats(810)
+        self.assertEqual(stats_after_block["referral_count"], 0)
+
     async def test_register_and_referral_once(self):
         r1 = await database.register_user(100, "ref_user", "Referrer")
         self.assertTrue(r1["is_new"])
