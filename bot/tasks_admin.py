@@ -117,11 +117,17 @@ def parse_task(text):
         target_url = fields["target_url"].strip()
         from urllib.parse import urlparse
         parsed = urlparse(target_url)
-        if parsed.scheme != "https" or parsed.hostname not in ("t.me", "telegram.me"):
-            raise ValueError("Ссылка должна быть HTTPS-ссылкой Telegram (t.me).")
-        screenshots = 1
+        if (
+            parsed.scheme != "https"
+            or parsed.hostname not in ("t.me", "telegram.me")
+            or not parsed.path.strip("/")
+            or parsed.username
+            or parsed.password
+        ):
+            raise ValueError("Укажи HTTPS-ссылку на конкретный канал Telegram.")
+        screenshots = 0
     else:
-        screenshots = 1
+        screenshots = 0
 
     return (title, fields["description"], comment, reward, screenshots,
             task_type, target_chat_id, target_url)
@@ -166,13 +172,16 @@ async def task_actions(query: CallbackQuery):
                 status = "🟢 Активно" if active else "🔴 Выключено"
                 task_type = str(task[7] or "proof") if len(task) > 7 else "proof"
                 target_chat_id = task[8] if len(task) > 8 else None
+                target_url = task[9] if len(task) > 9 else None
+                screenshot_label = str(screenshots) if task_type == "proof" else "—"
                 await query.message.answer(
                     f"#{task_id} — {title}\n"
                     f"{status}\n"
                     f"Тип: {task_type}\n"
                     f"Чат: {target_chat_id or '—'}\n"
+                    f"Ссылка: {target_url or '—'}\n"
                     f"Награда: {reward} ⭐\n"
-                    f"Скриншотов: {screenshots}",
+                    f"Скриншотов: {screenshot_label}",
                     reply_markup=task_keyboard(task)
                 )
         await query.answer()
