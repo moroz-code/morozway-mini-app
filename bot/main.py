@@ -171,7 +171,13 @@ async def start(message: Message, command: CommandObject):
             task_id = int(command.args[5:])
         except (TypeError, ValueError):
             task_id = 0
-        if task_id > 0 and not await is_user_frozen(user.id):
+        maintenance = await get_app_setting("maintenance") or "0"
+        if (
+            task_id > 0
+            and maintenance != "1"
+            and not await is_user_frozen(user.id)
+            and await join_channel_ready()
+        ):
             missing_required = await check_user_subscriptions(bot, user.id)
             if not missing_required:
                 task_result = await complete_direct_task(user.id, task_id, "open_bot")
