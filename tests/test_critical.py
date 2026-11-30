@@ -49,6 +49,24 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(web.HTTPForbidden):
                 await api._auth_basic_user(request)
 
+    async def test_startup_preflight_checks_bot_polling_and_required_chat_admin(self):
+        bot_instance = SimpleNamespace(
+            get_me=AsyncMock(return_value=SimpleNamespace(id=777)),
+            get_webhook_info=AsyncMock(return_value=SimpleNamespace(url="")),
+            get_chat_member=AsyncMock(return_value=SimpleNamespace(status="administrator")),
+        )
+        with (
+            patch("bot.api.get_required_chats", new=AsyncMock(return_value=[(-100123, "Required", "https://t.me/example", "channel")])),
+            patch("bot.api.get_app_setting", new=AsyncMock(return_value="0")),
+        ):
+            result = await api.startup_preflight(bot_instance)
+        self.assertTrue(result["telegram_api_ok"])
+        self.assertTrue(result["polling_ready"])
+        self.assertTrue(result["required_chats_ok"])
+        self.assertEqual(result["required_chat_count"], 1)
+        self.assertTrue(result["admin_configured"])
+        self.assertTrue(result["maintenance_off"])
+
     async def test_authenticated_api_rejects_user_missing_required_subscription(self):
         bot_instance = object()
         request = SimpleNamespace(
