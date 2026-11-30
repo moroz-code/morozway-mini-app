@@ -82,6 +82,7 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result["polling_ready"])
         self.assertTrue(result["required_chats_ok"])
         self.assertEqual(result["required_chat_count"], 1)
+        self.assertTrue(result["required_chats_configured"])
         self.assertTrue(result["admin_configured"])
         self.assertTrue(result["maintenance_off"])
         self.assertTrue(result["ready"])
@@ -98,6 +99,7 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
         ):
             result = await api.startup_preflight(bot_instance)
         self.assertEqual(result["required_chat_count"], 0)
+        self.assertFalse(result["required_chats_configured"])
         self.assertFalse(result["required_chats_ok"])
         self.assertFalse(result["ready"])
         bot_instance.get_chat_member.assert_not_awaited()
@@ -931,6 +933,47 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
         stats = await database.get_user_stats(601)
         self.assertEqual(stats["balance"], 60)
 
+    async def test_withdrawal_request_is_idempotent_for_same_request_id(self):
+        await self._create_funded_user(604)
+
+        first = await database.create_withdrawal_request(
+            604, 20, "stars", "@recipient", min_amount=10,
+            request_id="stable-request-identifier-604",
+        )
+        second = await database.create_withdrawal_request(
+            604, 20, "stars", "@recipient", min_amount=10,
+            request_id="stable-request-identifier-604",
+        )
+
+        self.assertTrue(first["ok"])
+        self.assertTrue(second["ok"])
+        self.assertFalse(first.get("duplicate"))
+        self.assertTrue(second.get("duplicate"))
+        self.assertEqual(first["withdrawal_id"], second["withdrawal_id"])
+        self.assertEqual((await database.get_user_stats(604))["balance"], 80)
+        async with aiosqlite.connect(TEST_DB) as db:
+            count = await (await db.execute(
+                "SELECT COUNT(*) FROM withdrawals WHERE telegram_id=604"
+            )).fetchone()
+        self.assertEqual(int(count[0]), 1)
+
+    async def test_withdrawal_request_id_conflict_rejects_different_payload(self):
+        await self._create_funded_user(605)
+
+        first = await database.create_withdrawal_request(
+            605, 20, "stars", "@recipient", min_amount=10,
+            request_id="stable-request-identifier-605",
+        )
+        conflict = await database.create_withdrawal_request(
+            605, 25, "stars", "@recipient", min_amount=10,
+            request_id="stable-request-identifier-605",
+        )
+
+        self.assertTrue(first["ok"])
+        self.assertFalse(conflict["ok"])
+        self.assertEqual(conflict["error"], "idempotency_conflict")
+        self.assertEqual((await database.get_user_stats(605))["balance"], 80)
+
     async def test_withdrawal_rejects_invalid_telegram_recipient(self):
         await self._create_funded_user(603)
         invalid = await database.create_withdrawal_request(
@@ -1019,14 +1062,16 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
             patch("bot.admin_panel.is_admin_id", return_value=True),
             patch("bot.admin_panel.get_app_setting", new=AsyncMock(return_value="0")),
             patch("bot.admin_panel.get_live_system_status", new=AsyncMock(
-                return_value=("работает · HTTP 200", "подключён", "webhook отсутствует")
+                return_value=("работает · HTTP 200", "подключён", "активен", "проверены · 1", "ГОТОВ")
             )),
         ):
             await admin_panel.cb_sys(query)
         rendered = query.message.edit_text.await_args.args[0]
         self.assertIn("API Mini App: <b>работает · HTTP 200</b>", rendered)
         self.assertIn("Telegram Bot API: <b>подключён</b>", rendered)
-        self.assertIn("Webhook Telegram: <b>webhook отсутствует</b>", rendered)
+        self.assertIn("Получение обновлений: <b>активен</b>", rendered)
+        self.assertIn("Обязательные каналы: <b>проверены · 1</b>", rendered)
+        self.assertIn("Готовность к запуску: <b>ГОТОВ</b>", rendered)
         self.assertNotIn("API Mini App: <b>активен</b>", rendered)
 
     async def test_admin_callback_handlers_answer_callback_only_once(self):
