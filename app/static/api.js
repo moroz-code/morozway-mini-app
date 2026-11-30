@@ -271,18 +271,20 @@
   }
 
   async function refresh() {
-    if (!base || !initData()) return;
+    if (!base || !initData()) return null;
     try {
       const response = await api("/api/me");
       if (!response.ok) {
         const body = await response.text();
         if (response.status === 403 && /blocked/i.test(body)) {
           showBlockedState();
-          return;
+          return null;
         }
         throw new Error(body || ("HTTP " + response.status));
       }
-      applyData(await response.json());
+      const data = await response.json();
+      applyData(data);
+      return data;
     } catch (error) {
       console.warn("MOROZWAY API:", error.message);
       const notice = document.getElementById("apiNotice") || document.querySelector(".balance-status");
