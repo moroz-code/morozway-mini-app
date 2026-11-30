@@ -686,7 +686,13 @@ async def receive_task_submission_photo(message: Message):
         return
     sid = None
     try:
-        sid = await create_submission(user.id, int(session["task_id"]), comment_text=session.get("comment"), screenshots=session["images"])
+        sid = await create_submission(
+            user.id,
+            int(session["task_id"]),
+            comment_text=session.get("comment"),
+            screenshots=session["images"],
+            allow_pending_photo_session=True,
+        )
         if sid is None:
             await clear_pending_task_submission(user.id)
             await message.answer("Заявка не создана: возможно, у тебя уже есть заявка на проверке или исчерпан лимит.")

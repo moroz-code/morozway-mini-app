@@ -183,6 +183,10 @@ async def init_extra_db():
             )
         """)
         await db.execute("""
+            CREATE INDEX IF NOT EXISTS idx_pending_task_submissions_task
+            ON pending_task_submissions(task_id)
+        """)
+        await db.execute("""
             CREATE TABLE IF NOT EXISTS pending_task_submission_photos (
                 telegram_id INTEGER NOT NULL,
                 photo_index INTEGER NOT NULL,
@@ -223,7 +227,7 @@ async def get_user_active(user_id):
         return bool(is_activated) and not bool(is_blocked)
 
 
-async def create_submission(user_id, task_id=None, comment_text=None, screenshots=None):
+async def create_submission(user_id, task_id=None, comment_text=None, screenshots=None, allow_pending_photo_session=False):
     """Создаёт заявку на проверку и при наличии сохраняет скриншоты и их хэши."""
     screenshots = list(screenshots or [])
     cleaned_comment = (comment_text or "").strip() or None
@@ -289,6 +293,18 @@ async def create_submission(user_id, task_id=None, comment_text=None, screenshot
             await db.rollback()
             return None
 
+        pending_photo = await (
+            await db.execute(
+                "SELECT task_id FROM pending_task_submissions WHERE telegram_id=? LIMIT 1",
+                (int(user_id),),
+            )
+        ).fetchone()
+        if pending_photo and not (
+            allow_pending_photo_session and int(pending_photo[0]) == int(task_id or 0)
+        ):
+            await db.rollback()
+            raise ValueError("You already have an active photo submission session")
+
         task_reward = None
         task_title = None
         if task_id is not None:
@@ -342,9 +358,11 @@ async def create_submission(user_id, task_id=None, comment_text=None, screenshot
                     SELECT
                         (SELECT COUNT(*) FROM task_submissions
                          WHERE task_id=? AND status IN ('pending', 'approved')) +
-                        (SELECT COUNT(*) FROM task_completions WHERE task_id=?)
+                        (SELECT COUNT(*) FROM task_completions WHERE task_id=?) +
+                        (SELECT COUNT(*) FROM pending_task_submissions
+                         WHERE task_id=? AND telegram_id<>?)
                     """,
-                    (task_id, task_id),
+                    (task_id, task_id, task_id, int(user_id)),
                 )
                 gcnt = int((await gcur.fetchone())[0])
                 if gcnt >= max_comp:
@@ -847,6 +865,11 @@ async def get_tasks_for_user(user_id: int, active_only: bool = True) -> list[dic
                 """,
             )
         ).fetchall()
+        pending_photo_global_rows = await (
+            await db.execute(
+                "SELECT task_id, COUNT(*) FROM pending_task_submissions GROUP BY task_id"
+            )
+        ).fetchall()
         user_direct_rows = await (
             await db.execute(
                 "SELECT task_id FROM task_completions WHERE telegram_id = ?",
@@ -881,6 +904,9 @@ async def get_tasks_for_user(user_id: int, active_only: bool = True) -> list[dic
     for tid, count in direct_global_rows:
         tid_int = int(tid)
         approved_global[tid_int] = approved_global.get(tid_int, 0) + int(count or 0)
+        reserved_global[tid_int] = reserved_global.get(tid_int, 0) + int(count or 0)
+    for tid, count in pending_photo_global_rows:
+        tid_int = int(tid)
         reserved_global[tid_int] = reserved_global.get(tid_int, 0) + int(count or 0)
 
     result = []
@@ -941,30 +967,84 @@ async def has_pending_submission(user_id: int) -> bool:
 
 
 async def create_pending_task_submission(user_id, task_id, task_title, task_reward, required, comment_text=None):
-    """Создаёт постоянную сессию сбора фото; Telegram ID — уникальный ключ."""
+    """Atomically reserves one global/per-user proof-task slot while photos are collected."""
+    user_id = int(user_id)
+    task_id = int(task_id)
     now = datetime.now(timezone.utc).isoformat()
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute("PRAGMA foreign_keys = ON")
         await db.execute("BEGIN IMMEDIATE")
+
+        task = await (
+            await db.execute(
+                """SELECT title, reward, required_screenshots, is_active,
+                          COALESCE(task_type, 'proof'), COALESCE(max_completions, 0),
+                          COALESCE(per_user_limit, 1)
+                   FROM tasks WHERE id=?""",
+                (task_id,),
+            )
+        ).fetchone()
+        if not task or not bool(task[3]) or str(task[4] or "proof") != "proof":
+            await db.rollback()
+            return False
+
         pending_review = await (
             await db.execute(
                 "SELECT 1 FROM task_submissions WHERE telegram_id=? AND status='pending' LIMIT 1",
-                (int(user_id),),
+                (user_id,),
             )
         ).fetchone()
-        if pending_review:
+        pending_photo = await (
+            await db.execute(
+                "SELECT 1 FROM pending_task_submissions WHERE telegram_id=? LIMIT 1",
+                (user_id,),
+            )
+        ).fetchone()
+        if pending_review or pending_photo:
             await db.rollback()
             return False
-        try:
-            await db.execute("""
-                INSERT INTO pending_task_submissions
-                    (telegram_id, task_id, task_title, task_reward, required, comment_text, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-            """, (int(user_id), int(task_id), str(task_title), int(task_reward),
-                  int(required), (comment_text or "")[:1500], now))
-        except aiosqlite.IntegrityError:
-            await db.rollback()
-            return False
+
+        per_user_limit = int(task[6] or 0)
+        if per_user_limit > 0:
+            user_used = await (
+                await db.execute(
+                    """SELECT
+                         (SELECT COUNT(*) FROM task_submissions
+                          WHERE telegram_id=? AND task_id=? AND status IN ('pending','approved')) +
+                         (SELECT COUNT(*) FROM task_completions
+                          WHERE telegram_id=? AND task_id=?)""",
+                    (user_id, task_id, user_id, task_id),
+                )
+            ).fetchone()
+            if int(user_used[0] or 0) >= per_user_limit:
+                await db.rollback()
+                return False
+
+        max_completions = int(task[5] or 0)
+        if max_completions > 0:
+            global_used = await (
+                await db.execute(
+                    """SELECT
+                         (SELECT COUNT(*) FROM task_submissions
+                          WHERE task_id=? AND status IN ('pending','approved')) +
+                         (SELECT COUNT(*) FROM task_completions WHERE task_id=?) +
+                         (SELECT COUNT(*) FROM pending_task_submissions WHERE task_id=?)""",
+                    (task_id, task_id, task_id),
+                )
+            ).fetchone()
+            if int(global_used[0] or 0) >= max_completions:
+                await db.rollback()
+                return False
+
+        await db.execute(
+            """INSERT INTO pending_task_submissions
+               (telegram_id, task_id, task_title, task_reward, required, comment_text, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (
+                user_id, task_id, str(task[0]), int(task[1]), max(1, min(20, int(task[2]))),
+                (comment_text or "")[:1500], now,
+            ),
+        )
         await db.commit()
         return True
 
