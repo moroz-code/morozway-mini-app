@@ -4,6 +4,20 @@
   let minimumWithdrawAmount = 10;
   let selectedTaskId = null;
   let selectedTask = null;
+  let withdrawalAttempt = null;
+
+  function createWithdrawalRequestId() {
+    const cryptoApi = window.crypto;
+    if (cryptoApi && typeof cryptoApi.randomUUID === "function") {
+      return cryptoApi.randomUUID();
+    }
+    if (cryptoApi && typeof cryptoApi.getRandomValues === "function") {
+      const bytes = new Uint8Array(16);
+      cryptoApi.getRandomValues(bytes);
+      return Array.from(bytes, value => value.toString(16).padStart(2, "0")).join("");
+    }
+    throw new Error("Не удалось создать защищённый идентификатор заявки. Обнови Telegram и попробуй снова.");
+  }
 
   function initData() {
     const tg = window.Telegram?.WebApp;
@@ -73,6 +87,7 @@
     minimumWithdrawAmount = 10;
     selectedTaskId = null;
     selectedTask = null;
+    withdrawalAttempt = null;
     window.MOROZWAY_VERIFIED_USER_ID = 0;
     window.commentTaskConfig = null;
 
@@ -638,12 +653,24 @@
         if (status) status.textContent = "";
 
         try {
+          const requestSignature = JSON.stringify({
+            amount: Math.floor(amount),
+            method: "stars",
+            destination
+          });
+          if (!withdrawalAttempt || withdrawalAttempt.signature !== requestSignature) {
+            withdrawalAttempt = {
+              signature: requestSignature,
+              requestId: createWithdrawalRequestId()
+            };
+          }
           const response = await api("/api/withdrawals", {
             method: "POST",
             body: {
               amount: Math.floor(amount),
               method: "stars",
-              destination
+              destination,
+              request_id: withdrawalAttempt.requestId
             }
           });
           if (!response.ok) {
@@ -656,11 +683,14 @@
 
           if (amountInput) amountInput.value = "";
           screen.querySelectorAll(".withdraw-amount").forEach(b => b.classList.remove("is-selected"));
-          if (status) {
+          if (res.duplicate) {
+            if (status) status.textContent = `ℹ️ Заявка #${res.withdrawal_id} уже была зарегистрирована. Повторного списания не было; проверь её статус в истории.`;
+          } else if (status) {
             status.textContent = res.admin_notified
               ? `✅ Заявка #${res.withdrawal_id} на ${res.amount} ★ создана и отправлена владельцу.`
               : `⚠️ Заявка #${res.withdrawal_id} сохранена, сумма зарезервирована, но уведомление владельцу не доставлено. Не отправляй повторную заявку: она доступна владельцу в разделе «Выводы» админ-панели.`;
           }
+          withdrawalAttempt = null;
           await refresh();
           await loadWithdrawals();
         } catch (error) {
