@@ -819,7 +819,14 @@ async def get_tasks_for_user(user_id: int, active_only: bool = True) -> list[dic
             )
         ).fetchall()
 
-        has_pending_submission = any(st == "pending" for _tid, st, _rej, _sid in sub_rows)
+        has_pending_review = any(st == "pending" for _tid, st, _rej, _sid in sub_rows)
+        pending_photo_row = await (
+            await db.execute(
+                "SELECT 1 FROM pending_task_submissions WHERE telegram_id=? LIMIT 1",
+                (user_id,),
+            )
+        ).fetchone()
+        has_pending_submission = has_pending_review or pending_photo_row is not None
 
         app_rows = await (
             await db.execute(
