@@ -82,8 +82,22 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result["polling_ready"])
         self.assertTrue(result["required_chats_ok"])
         self.assertEqual(result["required_chat_count"], 1)
+        self.assertTrue(result["required_chats_configured"])
         self.assertTrue(result["admin_configured"])
         self.assertTrue(result["maintenance_off"])
+
+    async def test_startup_preflight_marks_empty_required_channels_as_not_configured(self):
+        bot_instance = SimpleNamespace(
+            get_me=AsyncMock(return_value=SimpleNamespace(id=777)),
+            get_webhook_info=AsyncMock(return_value=SimpleNamespace(url="")),
+        )
+        with (
+            patch("bot.api.get_required_chats", new=AsyncMock(return_value=[])),
+            patch("bot.api.get_app_setting", new=AsyncMock(return_value="0")),
+        ):
+            result = await api.startup_preflight(bot_instance)
+        self.assertFalse(result["required_chats_configured"])
+        self.assertEqual(result["required_chat_count"], 0)
 
     async def test_subscription_checks_normalize_enum_membership_statuses(self):
         class Status(str, Enum):
@@ -117,6 +131,7 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
             patch("bot.api.verify_init_data", return_value={"id": 123}),
             patch("bot.api.is_user_blocked", new=AsyncMock(return_value=False)),
             patch("bot.api.get_user_active", new=AsyncMock(return_value=True)),
+            patch("bot.api.get_required_chats", new=AsyncMock(return_value=[(-100123, "Required", "https://t.me/example", "channel")])),
             patch("bot.api.check_user_subscriptions", new=AsyncMock(return_value=[("Required", "https://t.me/example")] )) as check_subs,
             patch("bot.api.get_app_setting", new=AsyncMock(return_value="0")),
         ):
@@ -881,6 +896,30 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
         stats = await database.get_user_stats(601)
         self.assertEqual(stats["balance"], 60)
 
+    async def test_withdrawal_request_is_idempotent_for_same_request_id(self):
+        await self._create_funded_user(604)
+
+        first = await database.create_withdrawal_request(
+            604, 20, "stars", "@recipient", min_amount=10,
+            request_id="stable-request-identifier-604",
+        )
+        second = await database.create_withdrawal_request(
+            604, 20, "stars", "@recipient", min_amount=10,
+            request_id="stable-request-identifier-604",
+        )
+
+        self.assertTrue(first["ok"])
+        self.assertTrue(second["ok"])
+        self.assertFalse(first.get("duplicate"))
+        self.assertTrue(second.get("duplicate"))
+        self.assertEqual(first["withdrawal_id"], second["withdrawal_id"])
+        self.assertEqual((await database.get_user_stats(604))["balance"], 80)
+        async with aiosqlite.connect(TEST_DB) as db:
+            count = await (await db.execute(
+                "SELECT COUNT(*) FROM withdrawals WHERE telegram_id=604"
+            )).fetchone()
+        self.assertEqual(int(count[0]), 1)
+
     async def test_withdrawal_rejects_invalid_telegram_recipient(self):
         await self._create_funded_user(603)
         invalid = await database.create_withdrawal_request(
@@ -927,6 +966,7 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
             patch("bot.main.is_user_frozen", new=AsyncMock(return_value=False)),
             patch("bot.main.get_app_setting", new=AsyncMock(return_value="0")),
             patch("bot.main.join_channel_ready", new=AsyncMock(return_value=True)),
+            patch("bot.main.get_required_chats", new=AsyncMock(return_value=[(-100123, "Required", "https://t.me/example", "channel")])),
             patch("bot.main.check_user_subscriptions", new=AsyncMock(return_value=[])),
             patch("bot.main.show_access", new=AsyncMock()),
         ):
@@ -969,14 +1009,16 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
             patch("bot.admin_panel.is_admin_id", return_value=True),
             patch("bot.admin_panel.get_app_setting", new=AsyncMock(return_value="0")),
             patch("bot.admin_panel.get_live_system_status", new=AsyncMock(
-                return_value=("работает · HTTP 200", "подключён", "готов")
+                return_value=("работает · HTTP 200", "подключён", "активен", "проверены · 1", "ГОТОВ")
             )),
         ):
             await admin_panel.cb_sys(query)
         rendered = query.message.edit_text.await_args.args[0]
         self.assertIn("API Mini App: <b>работает · HTTP 200</b>", rendered)
         self.assertIn("Telegram Bot API: <b>подключён</b>", rendered)
-        self.assertIn("Получение обновлений: <b>готов</b>", rendered)
+        self.assertIn("Получение обновлений: <b>активен</b>", rendered)
+        self.assertIn("Обязательные каналы: <b>проверены · 1</b>", rendered)
+        self.assertIn("Готовность к запуску: <b>ГОТОВ</b>", rendered)
         self.assertNotIn("API Mini App: <b>активен</b>", rendered)
 
     async def test_admin_callback_handlers_answer_callback_only_once(self):
