@@ -204,7 +204,6 @@
     const profileUsername = document.getElementById("profileUsername");
     if (profileUsername) profileUsername.textContent = data.user.username ? "@" + data.user.username : "Username не указан";
     const profileReferralLink = document.getElementById("profileReferralLink");
-    if (profileReferralLink && data.referral_link) profileReferralLink.textContent = data.referral_link;
     const profileReferralEarned = document.getElementById("profileReferralEarned");
     if (profileReferralEarned) profileReferralEarned.textContent = (Number(data.stats?.referral_earned) || 0) + " ★";
 
@@ -238,7 +237,9 @@
     if (profileFriends) profileFriends.textContent = friendsCount;
     if (referralCount) referralCount.textContent = friendsCount;
     if (referralEarned) referralEarned.textContent = (data.stats?.referral_earned || 0) + " ⭐";
-    if (referralLink && data.referral_link) referralLink.textContent = data.referral_link;
+    if (profileReferralLink) {
+      profileReferralLink.textContent = referralUrlValid ? referralUrl : "Ссылка временно недоступна";
+    }
 
     if (data.stats?.days_in_bot !== undefined) {
       const days = Math.max(1, Number(data.stats.days_in_bot) || 1);
@@ -271,18 +272,20 @@
   }
 
   async function refresh() {
-    if (!base || !initData()) return;
+    if (!base || !initData()) return null;
     try {
       const response = await api("/api/me");
       if (!response.ok) {
         const body = await response.text();
         if (response.status === 403 && /blocked/i.test(body)) {
           showBlockedState();
-          return;
+          return null;
         }
         throw new Error(body || ("HTTP " + response.status));
       }
-      applyData(await response.json());
+      const data = await response.json();
+      applyData(data);
+      return data;
     } catch (error) {
       console.warn("MOROZWAY API:", error.message);
       const notice = document.getElementById("apiNotice") || document.querySelector(".balance-status");
@@ -346,7 +349,8 @@
       card.style.cssText = "display:flex;width:100%;text-align:left;margin:8px 0;cursor:pointer";
       const icon = document.createElement("span");
       icon.className = "task-item-icon";
-      icon.textContent = "💬";
+      const taskType = String(task.task_type || "proof");
+      icon.textContent = taskType === "subscribe" ? "📣" : taskType === "open_bot" ? "🤖" : "💬";
       const body = document.createElement("span");
       body.className = "task-item-body";
       const title = document.createElement("b");
@@ -361,9 +365,9 @@
         available: "Доступно"
       };
       const details = document.createElement("small");
+      const taskKindLabel = taskType === "subscribe" ? "подписка" : taskType === "open_bot" ? "запуск бота" : Math.max(1, Number(task.required_screenshots) || 1) + " скринш.";
       details.textContent = "+" + Math.max(0, Number(task.reward) || 0) +
-        " ★ · " + Math.max(1, Number(task.required_screenshots) || 1) +
-        " скринш. · " + (statusLabels[status] || "Доступно");
+        " ★ · " + taskKindLabel + " · " + (statusLabels[status] || "Доступно");
       body.append(title, details);
       const arrow = document.createElement("span");
       arrow.className = "task-item-arrow";
@@ -378,6 +382,11 @@
   }
 
   function selectTask(task) {
+    const directType = String(task.task_type || "proof");
+    if (directType === "subscribe" || directType === "open_bot") {
+      if (typeof window.openDirectTask === "function") window.openDirectTask(task);
+      return;
+    }
     selectedTaskId = Number(task.id);
     selectedTask = task;
 
@@ -395,6 +404,17 @@
       window.openCommentTasks();
     }
   }
+
+  window.MOROZWAY_COMPLETE_SUBSCRIBE_TASK = async (taskId) => {
+    const id = Number(taskId);
+    if (!Number.isSafeInteger(id) || id <= 0) throw new Error("Некорректное задание.");
+    const response = await api("/api/tasks/" + id + "/complete", { method: "POST" });
+    if (!response.ok) throw new Error(await parseError(response));
+    const result = await response.json();
+    await refresh();
+    renderTasks();
+    return result;
+  };
 
   function rewardEmoji(reward) {
     const title = String(reward?.title || "").toLowerCase();

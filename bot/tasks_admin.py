@@ -5,6 +5,8 @@ from aiogram.filters import Command
 from aiogram.types import Message, CallbackQuery
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
+from bot.subscriptions import chat_member_status_value
+
 from bot.extended_db import (
     create_task, get_tasks, get_task,
     update_task, toggle_task, delete_task
@@ -28,7 +30,7 @@ def panel_keyboard():
 
 
 def task_keyboard(task):
-    task_id, title, description, comment, reward, screenshots, active = task
+    task_id, title, description, comment, reward, screenshots, active = task[:7]
     kb = InlineKeyboardBuilder()
     kb.button(
         text="✏️ Редактировать",
@@ -49,14 +51,17 @@ def task_keyboard(task):
 
 def input_help():
     return (
-        "Отправь данные одним сообщением в таком формате:\n\n"
+        "Отправь данные одним сообщением:\n\n"
         "Название: Название задания\n"
-        "Описание: Описание и ссылка на видео\n"
-        "Текст: Текст комментария или инструкции\n"
+        "Описание: Инструкция для пользователя\n"
+        "Тип: proof | subscribe | open_bot\n"
+        "Текст: Текст комментария (для proof)\n"
         "Награда: 2\n"
-        "Скриншотов: 10\n\n"
-        "Награда: от 0 до 1000.\n"
-        "Скриншотов: от 1 до 20."
+        "Скриншотов: 10 (для proof)\n"
+        "ID чата: -1001234567890 (для subscribe)\n"
+        "Ссылка: https://t.me/channel (для subscribe)\n\n"
+        "proof — проверка фото администратором; subscribe — проверка подписки Telegram (бот должен быть администратором канала); open_bot — награда после запуска MOROZWAY по deep link.\n"
+        "Награда: от 0 до 1000. Скриншотов: от 1 до 20."
     )
 
 
@@ -65,9 +70,12 @@ def parse_task(text):
     labels = {
         "Название:": "title",
         "Описание:": "description",
+        "Тип:": "task_type",
         "Текст:": "comment",
         "Награда:": "reward",
         "Скриншотов:": "screenshots",
+        "ID чата:": "target_chat_id",
+        "Ссылка:": "target_url",
     }
 
     for line in text.splitlines():
@@ -76,30 +84,53 @@ def parse_task(text):
                 fields[key] = line[len(label):].strip()
                 break
 
-    required = ("title", "description", "comment", "reward", "screenshots")
-    missing = [key for key in required if key not in fields]
-    if missing:
-        raise ValueError("Не заполнены все поля.")
+    required = ("title", "description", "reward")
+    if any(key not in fields for key in required):
+        raise ValueError("Не заполнены название, описание или награда.")
 
     title = fields["title"]
     if not title or len(title) > 100:
         raise ValueError("Название должно содержать от 1 до 100 символов.")
 
+    task_type = fields.get("task_type", "proof").strip().lower() or "proof"
+    if task_type not in ("proof", "subscribe", "open_bot"):
+        raise ValueError("Тип: proof, subscribe или open_bot.")
     reward = int(fields["reward"])
-    screenshots = int(fields["screenshots"])
-
     if not 0 <= reward <= 1000:
         raise ValueError("Награда должна быть от 0 до 1000.")
-    if not 1 <= screenshots <= 20:
-        raise ValueError("Количество скриншотов должно быть от 1 до 20.")
 
-    return (
-        title,
-        fields["description"],
-        fields["comment"],
-        reward,
-        screenshots
-    )
+    target_chat_id = None
+    target_url = None
+    comment = fields.get("comment", "")
+    if task_type == "proof":
+        if "comment" not in fields or "screenshots" not in fields:
+            raise ValueError("Для proof обязательны Текст и Скриншотов.")
+        screenshots = int(fields["screenshots"])
+        if not 1 <= screenshots <= 20:
+            raise ValueError("Количество скриншотов должно быть от 1 до 20.")
+    elif task_type == "subscribe":
+        if "target_chat_id" not in fields or "target_url" not in fields:
+            raise ValueError("Для subscribe обязательны ID чата и ссылка.")
+        target_chat_id = int(fields["target_chat_id"])
+        if target_chat_id >= 0:
+            raise ValueError("ID чата канала должен быть отрицательным, например -100...")
+        target_url = fields["target_url"].strip()
+        from urllib.parse import urlparse
+        parsed = urlparse(target_url)
+        if (
+            parsed.scheme != "https"
+            or parsed.hostname not in ("t.me", "telegram.me")
+            or not parsed.path.strip("/")
+            or parsed.username
+            or parsed.password
+        ):
+            raise ValueError("Укажи HTTPS-ссылку на конкретный канал Telegram.")
+        screenshots = 0
+    else:
+        screenshots = 0
+
+    return (title, fields["description"], comment, reward, screenshots,
+            task_type, target_chat_id, target_url)
 
 
 @tasks_admin_router.message(Command("tasks"))
@@ -137,13 +168,20 @@ async def task_actions(query: CallbackQuery):
         else:
             await query.message.answer("📋 Список заданий:")
             for task in tasks:
-                task_id, title, description, comment, reward, screenshots, active = task
+                task_id, title, description, comment, reward, screenshots, active = task[:7]
                 status = "🟢 Активно" if active else "🔴 Выключено"
+                task_type = str(task[7] or "proof") if len(task) > 7 else "proof"
+                target_chat_id = task[8] if len(task) > 8 else None
+                target_url = task[9] if len(task) > 9 else None
+                screenshot_label = str(screenshots) if task_type == "proof" else "—"
                 await query.message.answer(
                     f"#{task_id} — {title}\n"
                     f"{status}\n"
+                    f"Тип: {task_type}\n"
+                    f"Чат: {target_chat_id or '—'}\n"
+                    f"Ссылка: {target_url or '—'}\n"
                     f"Награда: {reward} ⭐\n"
-                    f"Скриншотов: {screenshots}",
+                    f"Скриншотов: {screenshot_label}",
                     reply_markup=task_keyboard(task)
                 )
         await query.answer()
@@ -206,15 +244,27 @@ async def receive_task_data(message: Message):
     action, task_id = state
 
     try:
-        title, description, comment, reward, screenshots = parse_task(message.text)
+        title, description, comment, reward, screenshots, task_type, target_chat_id, target_url = parse_task(message.text)
+        if task_type == "subscribe":
+            try:
+                bot_info = await message.bot.get_me()
+                bot_member = await message.bot.get_chat_member(target_chat_id, bot_info.id)
+            except Exception:
+                await message.answer("Не удалось проверить канал. Убедись, что ID верный и бот добавлен в канал.")
+                return
+            if chat_member_status_value(bot_member) not in ("administrator", "creator"):
+                await message.answer("Для проверки подписок добавь MOROZWAY-бота администратором целевого канала и повтори отправку.")
+                return
         if action == "add":
             new_id = await create_task(
-                title, description, comment, reward, screenshots
+                title, description, comment, reward, screenshots,
+                task_type, target_chat_id, target_url
             )
             result = f"✅ Задание #{new_id} создано."
         else:
             changed = await update_task(
-                task_id, title, description, comment, reward, screenshots
+                task_id, title, description, comment, reward, screenshots,
+                task_type, target_chat_id, target_url
             )
             result = (
                 f"✅ Задание #{task_id} обновлено."

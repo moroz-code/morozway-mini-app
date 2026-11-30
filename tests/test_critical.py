@@ -6,6 +6,7 @@
 - сохранение скриншотов/хэшей, однократная проверка заявки, причина отклонения и уведомления
 """
 import ast
+import json
 import aiosqlite
 import os
 import sys
@@ -30,6 +31,7 @@ os.environ.setdefault("ADMIN_ID", "1")
 import bot.database as database
 import bot.extended_db as extended_db
 import bot.api as api
+from bot.tasks_admin import parse_task
 from bot.subscriptions import chat_member_status_value, is_chat_member
 
 database.DB_PATH = str(TEST_DB)
@@ -158,6 +160,12 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
             isinstance(node, ast.Attribute) and node.attr == "id"
             for node in ast.walk(helper)
         ))
+
+    def test_profile_and_referral_links_share_the_same_validation(self):
+        api_source = (ROOT / "app" / "static" / "api.js").read_text(encoding="utf-8")
+        self.assertIn('profileReferralLink.textContent = referralUrlValid ? referralUrl', api_source)
+        self.assertIn('referralLink.textContent = referralUrlValid ? referralUrl', api_source)
+        self.assertNotIn('referralLink.textContent = data.referral_link', api_source)
 
     def test_frontend_has_no_demo_referral_or_placeholder_task_flow(self):
         script = (ROOT / "app" / "static" / "script.js").read_text(encoding="utf-8")
@@ -351,6 +359,124 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
         after_repeat = await database.get_user_stats(720)
         self.assertEqual(after_repeat["balance"], 0)
 
+    async def test_direct_subscription_task_rewards_once_and_updates_task_status(self):
+        await database.register_user(850, "subscriber", "Subscriber")
+        await database.activate_user(850)
+        task_id = await extended_db.create_task(
+            "Подписка на канал", "Подпишись на канал", "", 4, 1,
+            task_type="subscribe", target_chat_id=-1001234567890,
+            target_url="https://t.me/example_channel",
+        )
+        first = await extended_db.complete_direct_task(850, task_id, "subscribe")
+        self.assertTrue(first["ok"])
+        self.assertFalse(first["duplicate"])
+        self.assertEqual(first["reward"], 4)
+        self.assertEqual(first["balance"], 4)
+
+        duplicate = await extended_db.complete_direct_task(850, task_id, "subscribe")
+        self.assertTrue(duplicate["ok"])
+        self.assertTrue(duplicate["duplicate"])
+        self.assertEqual(duplicate["balance"], 4)
+
+        tasks = await extended_db.get_tasks_for_user(850)
+        task = next(item for item in tasks if item["id"] == task_id)
+        self.assertEqual(task["task_type"], "subscribe")
+        self.assertEqual(task["target_chat_id"], -1001234567890)
+        self.assertEqual(task["user_status"], "completed")
+
+    async def test_subscription_task_api_verifies_membership_before_reward(self):
+        await database.register_user(853, "api_subscriber", "API Subscriber")
+        await database.activate_user(853)
+        task_id = await extended_db.create_task(
+            "Подписка API", "Подпишись", "", 6, 1,
+            task_type="subscribe", target_chat_id=-1001234567890,
+            target_url="https://t.me/example_channel",
+        )
+        bot_instance = SimpleNamespace(
+            get_chat_member=AsyncMock(return_value=SimpleNamespace(status="member"))
+        )
+        request = SimpleNamespace(
+            match_info={"task_id": str(task_id)},
+            app={"bot": bot_instance},
+        )
+        with (
+            patch("bot.api.authenticated_user", new=AsyncMock(return_value={"id": 853})),
+            patch("bot.api.is_user_frozen", new=AsyncMock(return_value=False)),
+            patch("bot.api.is_chat_member", return_value=True),
+        ):
+            response = await api.task_complete_handler(request)
+        self.assertEqual(response.status, 200)
+        result = json.loads(response.text)
+        self.assertEqual(result["reward"], 6)
+        self.assertEqual((await database.get_user_stats(853))["balance"], 6)
+
+    async def test_subscription_task_api_does_not_reward_non_member(self):
+        await database.register_user(854, "nonmember", "Non Member")
+        await database.activate_user(854)
+        task_id = await extended_db.create_task(
+            "Подписка API 2", "Подпишись", "", 6, 1,
+            task_type="subscribe", target_chat_id=-1001234567891,
+            target_url="https://t.me/example_channel_2",
+        )
+        bot_instance = SimpleNamespace(
+            get_chat_member=AsyncMock(return_value=SimpleNamespace(status="left"))
+        )
+        request = SimpleNamespace(
+            match_info={"task_id": str(task_id)},
+            app={"bot": bot_instance},
+        )
+        with (
+            patch("bot.api.authenticated_user", new=AsyncMock(return_value={"id": 854})),
+            patch("bot.api.is_user_frozen", new=AsyncMock(return_value=False)),
+            patch("bot.api.is_chat_member", return_value=False),
+        ):
+            response = await api.task_complete_handler(request)
+        self.assertEqual(response.status, 409)
+        self.assertEqual((await database.get_user_stats(854))["balance"], 0)
+
+    async def test_direct_task_global_limit_is_atomic(self):
+        await database.register_user(851, "first", "First")
+        await database.register_user(852, "second", "Second")
+        await database.activate_user(851)
+        await database.activate_user(852)
+        task_id = await extended_db.create_task(
+            "Open bot", "Открой бота", "", 3, 1, task_type="open_bot"
+        )
+        async with aiosqlite.connect(TEST_DB) as db:
+            await db.execute("UPDATE tasks SET max_completions=1 WHERE id=?", (task_id,))
+            await db.commit()
+        first = await extended_db.complete_direct_task(851, task_id, "open_bot")
+        second = await extended_db.complete_direct_task(852, task_id, "open_bot")
+        self.assertTrue(first["ok"])
+        self.assertEqual(second["error"], "limit_reached")
+        self.assertEqual((await database.get_user_stats(851))["balance"], 3)
+        self.assertEqual((await database.get_user_stats(852))["balance"], 0)
+
+    def test_subscription_task_requires_a_specific_channel_link(self):
+        with self.assertRaises(ValueError):
+            parse_task(
+                "Название: Bad\nОписание: Bad\nТип: subscribe\nНаграда: 2\n"
+                "ID чата: -100123\nСсылка: https://t.me/"
+            )
+
+    def test_admin_task_parser_supports_verified_task_types(self):
+        subscribe = parse_task(
+            "Название: Подписка\nОписание: Подпишись\nТип: subscribe\n"
+            "Награда: 5\nID чата: -1001234567890\nСсылка: https://t.me/example_channel"
+        )
+        self.assertEqual(subscribe[5], "subscribe")
+        self.assertEqual(subscribe[6], -1001234567890)
+        self.assertEqual(subscribe[7], "https://t.me/example_channel")
+        open_bot = parse_task(
+            "Название: Открой бота\nОписание: Нажми Start\nТип: open_bot\nНаграда: 2"
+        )
+        self.assertEqual(open_bot[5], "open_bot")
+        with self.assertRaises(ValueError):
+            parse_task(
+                "Название: Bad\nОписание: Bad\nТип: subscribe\nНаграда: 2\n"
+                "ID чата: -100123\nСсылка: https://example.com"
+            )
+
     async def test_duplicate_screenshot_is_rejected_and_reported(self):
         await database.register_user(730, "first", "First")
         await database.register_user(731, "second", "Second")
@@ -430,6 +556,9 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await extended_db.create_pending_task_submission(
             450, task_id, "Duplicate", 4, 2
         ))
+        locked_tasks = await extended_db.get_tasks_for_user(450)
+        locked_task = next(item for item in locked_tasks if item["id"] == task_id)
+        self.assertEqual(locked_task["user_status"], "pending_other")
 
         progress1 = await extended_db.add_pending_task_submission_photo(
             450, "first.jpg", b"\\xff\\xd8\\xff\\xe0first"
@@ -452,6 +581,29 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await extended_db.clear_pending_task_submission(450))
         self.assertIsNone(await extended_db.get_pending_task_submission(450))
         self.assertFalse(await extended_db.clear_pending_task_submission(450))
+
+    async def test_screenshot_submission_rejects_direct_task_types(self):
+        task_id = await extended_db.create_task(
+            "Подписка", "Подпишись", "", 3, 0,
+            task_type="subscribe", target_chat_id=-100123, target_url="https://t.me/example"
+        )
+        with self.assertRaisesRegex(ValueError, "does not accept screenshot"):
+            await extended_db.create_submission(
+                703, task_id, screenshots=[("proof.jpg", b"\\xff\\xd8\\xff\\xe0proof")]
+            )
+
+    async def test_direct_task_cannot_complete_while_photo_session_is_pending(self):
+        await database.register_user(704, "direct", "Direct")
+        await database.activate_user(704)
+        task_id = await extended_db.create_task(
+            "Открыть бота", "Открой", "", 3, 0, task_type="open_bot"
+        )
+        self.assertTrue(await extended_db.create_pending_task_submission(
+            704, 999, "Фото", 1, 1
+        ))
+        result = await extended_db.complete_direct_task(704, task_id, "open_bot")
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error"], "pending_submission")
 
     async def test_other_tasks_are_locked_while_user_has_pending_review(self):
         first_task = await extended_db.create_task("Первое", "", "", 2, 1)
