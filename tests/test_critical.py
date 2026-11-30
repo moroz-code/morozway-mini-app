@@ -543,6 +543,9 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await extended_db.create_pending_task_submission(
             450, task_id, "Duplicate", 4, 2
         ))
+        locked_tasks = await extended_db.get_tasks_for_user(450)
+        locked_task = next(item for item in locked_tasks if item["id"] == task_id)
+        self.assertEqual(locked_task["user_status"], "pending_other")
 
         progress1 = await extended_db.add_pending_task_submission_photo(
             450, "first.jpg", b"\\xff\\xd8\\xff\\xe0first"
