@@ -16,6 +16,23 @@ def _safe_filename(name: str, index: int) -> str:
     return cleaned[:80] or f"proof_{index + 1}.jpg"
 
 
+def _validate_task_config(task_type, target_chat_id=None, target_url=None):
+    task_type = str(task_type or "proof").strip().lower()
+    if task_type not in ("proof", "subscribe", "open_bot"):
+        raise ValueError("Unsupported task type")
+    if task_type == "subscribe":
+        try:
+            chat_id = int(target_chat_id)
+        except (TypeError, ValueError):
+            raise ValueError("Subscription task requires a Telegram chat ID")
+        from urllib.parse import urlparse
+        parsed = urlparse(str(target_url or "").strip())
+        if chat_id >= 0 or parsed.scheme != "https" or parsed.hostname not in ("t.me", "telegram.me"):
+            raise ValueError("Subscription task requires a negative chat ID and Telegram HTTPS URL")
+        return task_type, chat_id, str(target_url).strip()
+    return task_type, None, None
+
+
 async def init_extra_db():
     os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
     SUBMISSIONS_DIR.mkdir(parents=True, exist_ok=True)
@@ -578,6 +595,7 @@ async def create_task(
     title, description, comment_text, reward, required_screenshots,
     task_type="proof", target_chat_id=None, target_url=None,
 ):
+    task_type, target_chat_id, target_url = _validate_task_config(task_type, target_chat_id, target_url)
     now = datetime.now(timezone.utc).isoformat()
     async with aiosqlite.connect(DB_PATH) as db:
         cur = await db.execute("""
@@ -737,6 +755,7 @@ async def update_task(
     task_id, title, description, comment_text, reward, required_screenshots,
     task_type="proof", target_chat_id=None, target_url=None,
 ):
+    task_type, target_chat_id, target_url = _validate_task_config(task_type, target_chat_id, target_url)
     now = datetime.now(timezone.utc).isoformat()
     async with aiosqlite.connect(DB_PATH) as db:
         cur = await db.execute("""
