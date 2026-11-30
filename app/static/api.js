@@ -727,7 +727,9 @@
           if (amountInput) amountInput.value = "";
           screen.querySelectorAll(".withdraw-amount").forEach(b => b.classList.remove("is-selected"));
           if (status) {
-            status.textContent = `✅ Заявка #${res.withdrawal_id} на ${res.amount} ★ создана и отправлена владельцу на обработку.`;
+            status.textContent = res.admin_notified
+              ? `✅ Заявка #${res.withdrawal_id} на ${res.amount} ★ создана и отправлена владельцу.`
+              : `⚠️ Заявка #${res.withdrawal_id} сохранена, сумма зарезервирована, но уведомление владельцу не доставлено. Не отправляй повторную заявку: она доступна владельцу в разделе «Выводы» админ-панели.`;
           }
           await refresh();
           await loadWithdrawals();
