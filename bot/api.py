@@ -4,9 +4,12 @@ import hmac
 import hashlib
 import time
 import logging
+import re
 from urllib.parse import parse_qsl
 
 from aiohttp import web
+
+from bot.runtime import is_polling_active
 from aiogram.types import (
     InputMediaPhoto,
     BufferedInputFile,
@@ -121,17 +124,26 @@ async def authenticated_user(request):
 
 
 async def health(request):
-    # Recompute readiness so adding/removing a required channel is reflected
-    # immediately without requiring a bot process restart.
-    preflight = await startup_preflight(request.app["bot"])
-    request.app["startup_preflight"] = preflight
-    payload = {
+    # Liveness stays HTTP 200; launch readiness also requires a live polling loop.
+    payload = await startup_preflight(request.app["bot"])
+    payload["polling_active"] = is_polling_active()
+    payload["required_chats_configured"] = bool(payload.get("required_chat_count"))
+    payload["launch_ready"] = all((
+        payload.get("telegram_api_ok") is True,
+        payload.get("polling_ready") is True,
+        payload.get("polling_active") is True,
+        payload.get("required_chats_configured") is True,
+        payload.get("required_chats_ok") is True,
+        payload.get("admin_configured") is True,
+        payload.get("maintenance_off") is True,
+    ))
+    payload["ready"] = payload["launch_ready"]
+    request.app["startup_preflight"] = payload
+    return web.json_response({
         "ok": True,
-        "ready": bool(preflight.get("ready")),
         "service": "morozway-api",
-    }
-    payload.update(preflight)
-    return web.json_response(payload)
+        **payload,
+    })
 
 
 async def startup_preflight(bot) -> dict:
@@ -140,6 +152,7 @@ async def startup_preflight(bot) -> dict:
         "telegram_api_ok": False,
         "polling_ready": False,
         "required_chats_ok": False,
+        "required_chats_configured": False,
         "required_chat_count": 0,
         "admin_configured": bool(ADMIN_ID),
         "maintenance_off": False,
@@ -161,6 +174,7 @@ async def startup_preflight(bot) -> dict:
     try:
         chats = await get_required_chats()
         result["required_chat_count"] = len(chats)
+        result["required_chats_configured"] = bool(chats)
         # An empty list previously passed because all([]) is true. The
         # product requires at least one owner-selected subscription channel.
         all_admin = bool(chats)
@@ -574,20 +588,26 @@ async def withdrawals_handler(request):
 
     method = str(payload.get("method", "stars")).strip()
     destination = str(payload.get("destination", "")).strip()
+    request_id = str(payload.get("request_id", "")).strip()
+    if request_id and not re.fullmatch(r"[A-Za-z0-9_-]{16,80}", request_id):
+        raise web.HTTPBadRequest(text="Invalid request_id")
     min_amt_raw = await get_app_setting("min_withdrawal_amount") or "10"
     try:
         min_amt = max(1, int(min_amt_raw))
     except ValueError:
         min_amt = 10
 
-    res = await create_withdrawal_request(user_id, amount, method, destination, min_amount=min_amt)
+    res = await create_withdrawal_request(
+        user_id, amount, method, destination,
+        min_amount=min_amt, request_id=request_id or None,
+    )
     if not res.get("ok"):
         return web.json_response(res, status=400)
 
     bot = request.app.get("bot")
     admin_chat_id = ADMIN_ID or int(os.getenv("ADMIN_ID", "0") or "0")
     admin_notified = False
-    if bot and admin_chat_id:
+    if bot and admin_chat_id and not res.get("duplicate"):
         uname = f"@{user.get('username')}" if user.get("username") else "—"
         fname = user.get("first_name") or "—"
         try:
