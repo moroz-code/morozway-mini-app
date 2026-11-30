@@ -7,6 +7,20 @@ logger = logging.getLogger(__name__)
 from bot.database import DB_PATH, revoke_referral_reward
 
 
+def chat_member_status_value(member_or_status) -> str:
+    """Normalize aiogram str-enum statuses and plain test/string values."""
+    status = getattr(member_or_status, "status", member_or_status)
+    value = getattr(status, "value", status)
+    return str(value).lower().rsplit(".", 1)[-1]
+
+
+def is_chat_member(member) -> bool:
+    status = chat_member_status_value(member)
+    return status in ("member", "administrator", "creator") or (
+        status == "restricted" and bool(getattr(member, "is_member", False))
+    )
+
+
 async def add_required_chat(chat_id, title, invite_link, chat_type="channel"):
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute("""
@@ -75,10 +89,7 @@ async def check_user_subscriptions(bot, user_id):
     for chat_id, title, invite_link, chat_type in chats:
         try:
             member = await bot.get_chat_member(chat_id, user_id)
-            status = str(getattr(member, "status", "")).lower()
-            subscribed = status in ("member", "administrator", "creator") or (
-                status == "restricted" and bool(getattr(member, "is_member", False))
-            )
+            subscribed = is_chat_member(member)
             if not subscribed:
                 missing.append((title, invite_link))
         except Exception as exc:
@@ -104,17 +115,12 @@ async def inspect_user_subscriptions(bot, user_id: int) -> dict:
     missing = []
     errors = []
     statuses = {}
-    allowed_statuses = {"member", "administrator", "creator"}
-
     for chat_id, title, invite_link, chat_type in chats:
         try:
             member = await bot.get_chat_member(chat_id, user_id)
-            status_val = str(getattr(member, "status", "")).lower()
-            is_member_flag = bool(getattr(member, "is_member", False))
+            status_val = chat_member_status_value(member)
             statuses[chat_id] = status_val
-            subscribed = status_val in allowed_statuses or (
-                status_val == "restricted" and is_member_flag
-            )
+            subscribed = is_chat_member(member)
             if not subscribed:
                 missing.append((title, invite_link))
         except Exception as exc:

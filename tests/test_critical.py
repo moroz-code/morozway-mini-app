@@ -11,6 +11,7 @@ import os
 import sys
 import tempfile
 import unittest
+from enum import Enum
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 from types import SimpleNamespace
@@ -29,6 +30,7 @@ os.environ.setdefault("ADMIN_ID", "1")
 import bot.database as database
 import bot.extended_db as extended_db
 import bot.api as api
+from bot.subscriptions import chat_member_status_value, is_chat_member
 
 database.DB_PATH = str(TEST_DB)
 extended_db.DB_PATH = str(TEST_DB)
@@ -36,6 +38,18 @@ extended_db.SUBMISSIONS_DIR = TEST_DB.parent / "morozway_test_submissions"
 
 
 class TestCritical(unittest.IsolatedAsyncioTestCase):
+    def test_aiogram_string_enum_chat_member_status_is_normalized(self):
+        class Status(str, Enum):
+            MEMBER = "member"
+            LEFT = "left"
+            ADMINISTRATOR = "administrator"
+
+        self.assertEqual(chat_member_status_value(Status.MEMBER), "member")
+        self.assertEqual(chat_member_status_value(SimpleNamespace(status=Status.ADMINISTRATOR)), "administrator")
+        self.assertTrue(is_chat_member(SimpleNamespace(status=Status.MEMBER)))
+        self.assertTrue(is_chat_member(SimpleNamespace(status=Status.ADMINISTRATOR)))
+        self.assertFalse(is_chat_member(SimpleNamespace(status=Status.LEFT)))
+
     async def test_basic_api_auth_rejects_frozen_user_before_captcha(self):
         request = SimpleNamespace(
             headers={"X-Telegram-Init-Data": "signed-test-data"},
@@ -66,6 +80,28 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["required_chat_count"], 1)
         self.assertTrue(result["admin_configured"])
         self.assertTrue(result["maintenance_off"])
+
+    async def test_subscription_checks_normalize_enum_membership_statuses(self):
+        class Status(str, Enum):
+            MEMBER = "member"
+            LEFT = "left"
+
+        bot_instance = SimpleNamespace(
+            get_chat_member=AsyncMock(side_effect=[
+                SimpleNamespace(status=Status.MEMBER),
+                SimpleNamespace(status=Status.LEFT),
+            ])
+        )
+        with (
+            patch("bot.subscriptions.get_required_chats", new=AsyncMock(return_value=[
+                (-1001, "Joined", "https://t.me/joined", "channel"),
+                (-1002, "Left", "https://t.me/left", "channel"),
+            ])),
+            patch("bot.subscriptions.revoke_referral_reward", new=AsyncMock()) as revoke,
+        ):
+            missing = await __import__("bot.subscriptions", fromlist=["check_user_subscriptions"]).check_user_subscriptions(bot_instance, 123)
+        self.assertEqual(missing, [("Left", "https://t.me/left")])
+        revoke.assert_awaited_once()
 
     async def test_authenticated_api_rejects_user_missing_required_subscription(self):
         bot_instance = object()
