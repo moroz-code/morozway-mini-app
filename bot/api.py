@@ -30,6 +30,7 @@ from bot.database import (
 )
 from bot.extended_db import (
     get_tasks_for_user,
+    complete_direct_task,
     init_extra_db,
     get_user_active,
     create_submission,
@@ -41,7 +42,7 @@ from bot.extended_db import (
     get_task,
     has_pending_submission,
 )
-from bot.subscriptions import check_user_subscriptions, get_required_chats, chat_member_status_value
+from bot.subscriptions import check_user_subscriptions, get_required_chats, chat_member_status_value, is_chat_member
 
 logger = logging.getLogger(__name__)
 
@@ -182,6 +183,10 @@ async def me(request):
     bot = request.app["bot"]
     bot_info = await bot.get_me()
     task_list = await get_tasks_for_user(int(user["id"]), active_only=True)
+    if bot_info.username:
+        for task_item in task_list:
+            if task_item.get("task_type") == "open_bot":
+                task_item["target_url"] = f"https://t.me/{bot_info.username}?start=task_{task_item['id']}"
 
     reward = await get_app_setting("comment_reward") or "2"
     required = await get_app_setting("comment_screenshots_required") or "10"
@@ -561,6 +566,48 @@ async def withdrawals_handler(request):
 
 
 
+async def task_complete_handler(request):
+    user = await authenticated_user(request)
+    user_id = int(user["id"])
+    if await is_user_frozen(user_id):
+        return web.json_response({"ok": False, "error": "account_frozen"}, status=403)
+    try:
+        task_id = int(request.match_info.get("task_id", "0"))
+    except (TypeError, ValueError):
+        raise web.HTTPBadRequest(text="Invalid task id")
+
+    task = await get_task(task_id)
+    if not task or not bool(task[6]):
+        raise web.HTTPNotFound(text="Task not found")
+    task_type = str(task[7] or "proof")
+    if task_type != "subscribe" or not task[8]:
+        raise web.HTTPBadRequest(text="This task is not a subscription task")
+
+    bot = request.app["bot"]
+    try:
+        member = await bot.get_chat_member(int(task[8]), user_id)
+    except Exception:
+        logger.exception("Could not verify subscription for task %s", task_id)
+        return web.json_response(
+            {"ok": False, "error": "subscription_check_unavailable",
+             "message": "Не удалось проверить подписку. Попробуй позже."},
+            status=503,
+        )
+    if not is_chat_member(member):
+        return web.json_response(
+            {"ok": False, "error": "not_subscribed",
+             "message": "Подписка пока не найдена. Подпишись на канал и проверь ещё раз."},
+            status=409,
+        )
+
+    result = await complete_direct_task(user_id, task_id, "subscribe")
+    if not result.get("ok"):
+        code = result.get("error")
+        status = 409 if code in ("user_limit_reached", "limit_reached") else 400
+        return web.json_response(result, status=status)
+    return web.json_response(result)
+
+
 async def leaderboard_handler(request):
     user = await authenticated_user(request)
     data = await get_leaderboard(int(user["id"]), limit=15)
@@ -585,6 +632,7 @@ async def start_api(bot):
     app.router.add_get("/api/me", me)
     app.router.add_get("/api/leaderboard", leaderboard_handler)
     app.router.add_get("/api/referral-leaderboard", referral_leaderboard_handler)
+    app.router.add_post("/api/tasks/{task_id}/complete", task_complete_handler)
     app.router.add_post("/api/captcha/new", captcha_new)
     app.router.add_post("/api/captcha/verify", captcha_verify)
     app.router.add_post("/api/submit/start", submit_start)
