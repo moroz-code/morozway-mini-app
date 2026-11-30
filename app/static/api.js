@@ -4,9 +4,6 @@
   let minimumWithdrawAmount = 10;
   let selectedTaskId = null;
   let selectedTask = null;
-  let casesCache = [];
-  let selectedCaseId = null;
-  let isSpinning = false;
 
   function initData() {
     const tg = window.Telegram?.WebApp;
@@ -76,9 +73,6 @@
     minimumWithdrawAmount = 10;
     selectedTaskId = null;
     selectedTask = null;
-    casesCache = [];
-    selectedCaseId = null;
-    isSpinning = false;
     window.MOROZWAY_VERIFIED_USER_ID = 0;
     window.commentTaskConfig = null;
 
@@ -416,110 +410,6 @@
     return result;
   };
 
-  function rewardEmoji(reward) {
-    const title = String(reward?.title || "").toLowerCase();
-    if (title.includes("роз")) return "🌹";
-    if (title.includes("мишк")) return "🧸";
-    if (title.includes("букет")) return "💐";
-    if (title.includes("торт")) return "🎂";
-    if (title.includes("кольц")) return "💍";
-    if (title.includes("ракет")) return "🚀";
-    if (title.includes("пуст") || title.includes("ничего") || reward?.type === "empty" || reward?.reward_type === "empty") return "⚪";
-    return "🎁";
-  }
-
-  function isEmptyReward(reward) {
-    const title = String(reward?.title || "").trim().toLowerCase();
-    const type = String(reward?.type || reward?.reward_type || "").toLowerCase();
-    return type === "empty" || title === "пусто" || title === "ничего";
-  }
-
-  function buildRouletteStrip(rewards) {
-    const pool = Array.isArray(rewards) && rewards.length
-      ? rewards
-      : [{ title: "Пусто", type: "empty", amount: 0 }];
-    const strip = [];
-    for (let i = 0; i < 32; i++) {
-      strip.push(pool[i % pool.length]);
-    }
-    return strip;
-  }
-
-  function renderRouletteItems(track, items) {
-    if (!track) return;
-    track.innerHTML = items.map((item, idx) => `
-      <div class="case-prize" data-slot="${idx}">
-        ${rewardEmoji(item)}
-        <small>${escapeHTML(item.title)}</small>
-      </div>
-    `).join("");
-  }
-
-  function getActiveCase() {
-    if (!casesCache.length) return null;
-    return casesCache.find(c => Number(c.id) === Number(selectedCaseId)) || casesCache[0];
-  }
-
-  function renderCaseView() {
-    const screen = document.getElementById("caseScreen");
-    if (!screen) return;
-
-    const activeCase = getActiveCase();
-    const costEl = screen.querySelector(".case-cost");
-    const oddsEl = screen.querySelector(".case-odds");
-    const track = document.getElementById("caseTrack");
-    const spinBtn = document.getElementById("spinButton");
-
-    if (!activeCase) {
-      if (costEl) costEl.textContent = "Кейс закрыт";
-      if (spinBtn) spinBtn.disabled = true;
-      return;
-    }
-
-    selectedCaseId = Number(activeCase.id);
-    if (costEl) {
-      costEl.textContent = `${Number(activeCase.price)} ★ · Прокрут`;
-    }
-    if (spinBtn && !isSpinning) {
-      spinBtn.disabled = false;
-    }
-
-    const rewards = Array.isArray(activeCase.rewards) ? activeCase.rewards : [];
-    if (oddsEl) {
-      oddsEl.innerHTML = rewards.map(r => `
-        <div>
-          ${rewardEmoji(r)}
-          <b>${escapeHTML(r.title)}</b>
-          <small style="display:block;font-size:10px;color:var(--text-muted);margin-top:2px">${Number(r.chance_pct || 0)}%</small>
-        </div>
-      `).join("");
-    }
-
-    if (track && !isSpinning) {
-      track.style.transition = "none";
-      track.style.transform = "translateX(0px)";
-      renderRouletteItems(track, buildRouletteStrip(rewards));
-    }
-  }
-
-  async function loadCases() {
-    const screen = document.getElementById("caseScreen");
-    const costEl = screen?.querySelector(".case-cost");
-    const spinBtn = document.getElementById("spinButton");
-    if (costEl) costEl.textContent = "Временно недоступно";
-    if (spinBtn) {
-      spinBtn.disabled = true;
-      spinBtn.textContent = "Скоро";
-    }
-    const resultNotice = document.getElementById("caseResult");
-    if (resultNotice) resultNotice.textContent = "Раздел временно отключён.";
-  }
-
-  window.spinCase = function() {
-    const resultNotice = document.getElementById("caseResult");
-    if (resultNotice) resultNotice.textContent = "Раздел временно отключён.";
-  };
-
   async function loadLeaderboard() {
     const profile = document.getElementById("profileScreen");
     if (!profile || !base || !initData()) return;
@@ -785,18 +675,9 @@
 
   window.MOROZWAY_REFRESH = refresh;
   window.MOROZWAY_RENDER_TASKS = renderTasks;
-  window.MOROZWAY_LOAD_CASES = loadCases;
   window.MOROZWAY_LOAD_LEADERBOARD = loadLeaderboard;
   window.MOROZWAY_LOAD_WITHDRAWALS = loadWithdrawals;
   window.MOROZWAY_LOAD_REFERRAL_LEADERBOARD = loadReferralLeaderboard;
-
-  if (typeof window.openCase === "function") {
-    const original = window.openCase;
-    window.openCase = function() {
-      original();
-      loadCases();
-    };
-  }
 
   if (typeof window.openWithdraw === "function") {
     const original = window.openWithdraw;
