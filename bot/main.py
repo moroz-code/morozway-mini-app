@@ -526,14 +526,16 @@ async def support_cmd(message: Message):
         )
         return
 
+    from bot.hardening import create_ticket
+    ticket_id = await create_ticket(user.id, text_body)
     uname = f"@{user.username}" if user.username else "не указан"
     admin_text = (
-        "🆘 НОВОЕ ОБРАЩЕНИЕ В ПОДДЕРЖКУ\n\n"
+        f"🆘 ОБРАЩЕНИЕ #{ticket_id}\n\n"
         f"👤 Имя: {user.first_name or '—'}\n"
         f"🔗 Username: {uname}\n"
         f"🆔 Telegram ID: {user.id}\n\n"
         f"💬 Сообщение:\n{text_body}\n\n"
-        f"Ответить: /reply {user.id} ваш текст"
+        f"Ответить: /reply {ticket_id} ваш текст"
     )
 
     try:
@@ -551,45 +553,155 @@ async def support_cmd(message: Message):
 
 @dp.message(Command("reply"))
 async def reply_cmd(message: Message):
-    """Админ отвечает пользователю: /reply TELEGRAM_ID текст"""
+    """Админ отвечает по номеру обращения: /reply TICKET_ID текст.
+    Получатель берётся из самого обращения, поэтому ответ не уйдёт не тому пользователю."""
     if not is_admin(message):
         return
-
+    from bot.hardening import get_ticket, add_admin_reply
     parts = (message.text or "").split(maxsplit=2)
     if len(parts) < 3:
-        await message.answer("Формат: /reply TELEGRAM_ID текст ответа")
+        await message.answer("Формат: /reply TICKET_ID текст ответа")
         return
-
     try:
-        target_id = int(parts[1].strip())
+        ticket_id = int(parts[1].strip())
     except ValueError:
-        await message.answer("TELEGRAM_ID должен быть числом.")
+        await message.answer("TICKET_ID должен быть числом.")
         return
-
     reply_text = parts[2].strip()
     if not reply_text:
         await message.answer("Текст ответа не может быть пустым.")
         return
     if len(reply_text) > MAX_REPLY_LEN:
-        await message.answer(
-            f"Слишком длинный ответ. Максимум {MAX_REPLY_LEN} символов."
-        )
+        await message.answer(f"Слишком длинный ответ. Максимум {MAX_REPLY_LEN} символов.")
         return
-
+    ticket = await get_ticket(ticket_id)
+    if not ticket:
+        await message.answer(f"Обращение #{ticket_id} не найдено.")
+        return
     try:
-        await bot.send_message(
-            target_id,
-            f"💬 Ответ поддержки:\n\n{reply_text}"
-        )
-        await message.answer(f"✅ Ответ отправлен пользователю {target_id}")
+        await bot.send_message(ticket["telegram_id"],
+                               f"💬 Ответ поддержки (обращение #{ticket_id}):\n\n{reply_text}")
+        await add_admin_reply(ticket_id, reply_text, True)
+        await message.answer(f"✅ Ответ по обращению #{ticket_id} отправлен пользователю {ticket['telegram_id']}")
     except Exception as e:
-        logger.exception(
-            "Не удалось отправить ответ пользователю %s: %s", target_id, e
-        )
-        await message.answer(
-            f"❌ Не удалось доставить сообщение пользователю {target_id}.\n"
-            f"Причина: {type(e).__name__}"
-        )
+        logger.exception("Не удалось доставить ответ по обращению %s: %s", ticket_id, e)
+        await add_admin_reply(ticket_id, reply_text, False)
+        await message.answer(f"❌ Не доставлено (обращение #{ticket_id}). Причина: {type(e).__name__}")
+
+
+@dp.message(Command("ticket"))
+async def ticket_cmd(message: Message):
+    if not is_admin(message):
+        return
+    from bot.hardening import get_ticket, ticket_history
+    parts = (message.text or "").split()
+    if len(parts) != 2 or not parts[1].isdigit():
+        await message.answer("Формат: /ticket TICKET_ID")
+        return
+    t = await get_ticket(int(parts[1]))
+    if not t:
+        await message.answer("Обращение не найдено.")
+        return
+    hist = await ticket_history(t["id"])
+    lines = [f"Обращение #{t['id']} · пользователь {t['telegram_id']} · {t['status']}"]
+    for m in hist:
+        who = "👤" if m["sender"] == "user" else ("🛠" if m["delivered"] else "⚠️ не доставлено")
+        lines.append(f"{who} {m['body'][:300]}")
+    await message.answer("\n".join(lines))
+
+
+@dp.message(Command("closeticket"))
+async def closeticket_cmd(message: Message):
+    if not is_admin(message):
+        return
+    from bot.hardening import close_ticket
+    parts = (message.text or "").split()
+    if len(parts) != 2 or not parts[1].isdigit():
+        await message.answer("Формат: /closeticket TICKET_ID")
+        return
+    ok = await close_ticket(int(parts[1]))
+    await message.answer("✅ Обращение закрыто." if ok else "Обращение не найдено или уже закрыто.")
+
+
+@dp.message(Command("user"))
+async def user_card_cmd(message: Message):
+    if not is_admin(message):
+        return
+    from bot.hardening import user_card
+    parts = (message.text or "").split()
+    if len(parts) != 2 or not parts[1].lstrip("-").isdigit():
+        await message.answer("Формат: /user TELEGRAM_ID")
+        return
+    await send_user_card(message, int(parts[1]))
+
+
+async def send_user_card(message: Message, uid: int):
+    from bot.hardening import user_card, activity_score
+    from bot.database import compute_user_level
+    c = await user_card(uid)
+    if not c:
+        await message.answer(f"Пользователь {uid} не найден.")
+        return
+    lvl = compute_user_level(await activity_score(uid))["level"]
+    names = {"blocked": "заблокирован", "frozen": "заморожен", "active": "активирован", "not_activated": "не активирован"}
+    text = (f"👤 {c['first_name'] or '—'} (@{c['username'] or '—'})\n"
+            f"ID: {c['id']}\nРегистрация: {c['created_at']}\nСтатус: {names[c['status']]}\n"
+            f"Баланс: {c['balance']} ⭐\nРефералов: {c['referrals']} (ожидают: {c['referrals_pending']})\n"
+            f"Уровень: {lvl}\nЗаданий: {c['tasks_done']}\nЗаявок на вывод: {c['withdrawals']}\n"
+            f"Пригласил: {c['referred_by'] or '—'}")
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🚫 Блок", callback_data=f"uc:block:{uid}"),
+         InlineKeyboardButton(text="✅ Разблок", callback_data=f"uc:unblock:{uid}")],
+        [InlineKeyboardButton(text="❄️ Заморозить", callback_data=f"uc:freeze:{uid}"),
+         InlineKeyboardButton(text="☀️ Разморозить", callback_data=f"uc:unfreeze:{uid}")],
+        [InlineKeyboardButton(text="📜 История", callback_data=f"uc:hist:{uid}"),
+         InlineKeyboardButton(text="👥 Рефералы", callback_data=f"uc:refs:{uid}")],
+    ])
+    await message.answer(text, reply_markup=kb)
+
+
+@dp.callback_query(F.data.startswith("uc:"))
+async def user_card_callback(query: CallbackQuery):
+    if not query.from_user or not ADMIN_ID or query.from_user.id != ADMIN_ID:
+        await query.answer("Нет доступа", show_alert=True)
+        return
+    from bot.hardening import user_history, user_referrals
+    try:
+        _, action, raw = query.data.split(":")
+        uid = int(raw)
+    except ValueError:
+        await query.answer("Некорректные данные", show_alert=True)
+        return
+    if action in ("block", "freeze") and uid == ADMIN_ID:
+        await query.answer("Нельзя применить к администратору", show_alert=True)
+        return
+    if action == "block":
+        ok = await block_user(uid); note = "🚫 Заблокирован"
+    elif action == "unblock":
+        ok = await unblock_user(uid); note = "✅ Разблокирован"
+    elif action == "freeze":
+        ok = await set_user_frozen(uid, True, "Заморозка администратором"); note = "❄️ Заморожен"
+    elif action == "unfreeze":
+        ok = await set_user_frozen(uid, False); note = "☀️ Разморожен"
+    elif action == "hist":
+        h = await user_history(uid)
+        await query.message.answer("📜 История:\n" + ("\n".join(
+            f"#{x['id']} {x['amount']:+d} {x['operation']} — {x['description'][:60]}" for x in h) or "пусто"))
+        await query.answer(); return
+    elif action == "refs":
+        r = await user_referrals(uid)
+        await query.message.answer("👥 Рефералы:\n" + ("\n".join(
+            f"{x['id']} @{x['username'] or '—'} {'активен' if x['activated'] else 'ожидает'}"
+            f"{' (блок)' if x['blocked'] else ''}" for x in r) or "нет"))
+        await query.answer(); return
+    else:
+        await query.answer("Неизвестное действие", show_alert=True); return
+    await query.answer(note if ok else "Пользователь не найден", show_alert=not ok)
+
+
+@dp.message(Command("setrefreward"))
+async def setrefreward_cmd(message: Message):
+    await referral_reward_cmd(message)
 
 
 @dp.message(Command("blockuser"))
@@ -765,6 +877,8 @@ async def main():
     await init_db()
     from bot.extended_db import init_extra_db
     await init_extra_db()
+    from bot.hardening import init_hardening
+    await init_hardening()
     api_runner = await start_api(bot)
     print("Free Stars запущен!")
     try:
