@@ -346,7 +346,8 @@
       card.style.cssText = "display:flex;width:100%;text-align:left;margin:8px 0;cursor:pointer";
       const icon = document.createElement("span");
       icon.className = "task-item-icon";
-      icon.textContent = "💬";
+      const taskType = String(task.task_type || "proof");
+      icon.textContent = taskType === "subscribe" ? "📣" : taskType === "open_bot" ? "🤖" : "💬";
       const body = document.createElement("span");
       body.className = "task-item-body";
       const title = document.createElement("b");
@@ -361,9 +362,9 @@
         available: "Доступно"
       };
       const details = document.createElement("small");
+      const taskKindLabel = taskType === "subscribe" ? "подписка" : taskType === "open_bot" ? "запуск бота" : Math.max(1, Number(task.required_screenshots) || 1) + " скринш.";
       details.textContent = "+" + Math.max(0, Number(task.reward) || 0) +
-        " ★ · " + Math.max(1, Number(task.required_screenshots) || 1) +
-        " скринш. · " + (statusLabels[status] || "Доступно");
+        " ★ · " + taskKindLabel + " · " + (statusLabels[status] || "Доступно");
       body.append(title, details);
       const arrow = document.createElement("span");
       arrow.className = "task-item-arrow";
@@ -378,6 +379,11 @@
   }
 
   function selectTask(task) {
+    const directType = String(task.task_type || "proof");
+    if (directType === "subscribe" || directType === "open_bot") {
+      if (typeof window.openDirectTask === "function") window.openDirectTask(task);
+      return;
+    }
     selectedTaskId = Number(task.id);
     selectedTask = task;
 
@@ -395,6 +401,17 @@
       window.openCommentTasks();
     }
   }
+
+  window.MOROZWAY_COMPLETE_SUBSCRIBE_TASK = async (taskId) => {
+    const id = Number(taskId);
+    if (!Number.isSafeInteger(id) || id <= 0) throw new Error("Некорректное задание.");
+    const response = await api("/api/tasks/" + id + "/complete", { method: "POST" });
+    if (!response.ok) throw new Error(await parseError(response));
+    const result = await response.json();
+    await refresh();
+    renderTasks();
+    return result;
+  };
 
   function rewardEmoji(reward) {
     const title = String(reward?.title || "").toLowerCase();
