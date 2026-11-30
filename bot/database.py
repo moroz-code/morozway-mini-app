@@ -939,7 +939,7 @@ async def create_withdrawal_request(
     if method_clean.lower() == "stars":
         username_ok = re.fullmatch(r"@?[A-Za-z0-9_]{5,32}", dest_clean) is not None
         numeric_id_ok = re.fullmatch(r"[0-9]{1,20}", dest_clean) is not None
-        telegram_link_ok = re.fullmatch(r"https://t\\.me/[A-Za-z0-9_]{5,32}/?", dest_clean) is not None
+        telegram_link_ok = re.fullmatch(r"https://t\.me/[A-Za-z0-9_]{5,32}/?", dest_clean) is not None
         if not (username_ok or numeric_id_ok or telegram_link_ok):
             return {
                 "ok": False,
