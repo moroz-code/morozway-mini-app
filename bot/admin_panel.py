@@ -467,7 +467,10 @@ async def cb_reject_custom_prompt(query: CallbackQuery):
     )
 
 
-@admin_router.message(F.text & ~F.text.startswith("/"))
+@admin_router.message(
+    F.text & ~F.text.startswith("/"),
+    lambda message: bool(message.from_user and message.from_user.id in pending_reject_custom),
+)
 async def handle_custom_reject_reason(message: Message):
     if not message.from_user or not is_admin_id(message.from_user.id):
         return
