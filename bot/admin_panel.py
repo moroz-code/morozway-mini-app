@@ -1,4 +1,5 @@
 import os
+from html import escape as html_escape
 from pathlib import Path
 from aiogram import Router, F
 from aiogram.filters import Command
@@ -198,7 +199,7 @@ async def cb_chans(query: CallbackQuery):
     else:
         for chat_id, title, _link, _ctype, is_active in chats[:15]:
             icon = "🟢" if is_active else "🔴"
-            lines.append(f"{icon} <b>{title}</b> (<code>{chat_id}</code>)")
+            lines.append(f"{icon} <b>{html_escape(str(title))}</b> (<code>{chat_id}</code>)")
             rows.append([
                 InlineKeyboardButton(
                     text=f"{icon} {title[:18]}",
@@ -281,10 +282,11 @@ async def cb_subs(query: CallbackQuery):
     await query.answer()
     for sid, uid, created in subs[:5]:
         details = await get_submission_details(sid) or {}
-        task_label = details.get("task_title") or f"#{details.get('task_id') or '—'}"
+        task_label = html_escape(str(details.get("task_title") or f"#{details.get('task_id') or '—'}"))
         reward = details.get("task_reward") if details.get("task_reward") is not None else "—"
         shots = details.get("screenshots_count", 0)
-        comment = details.get("comment_text")
+        raw_comment = details.get("comment_text")
+        comment = html_escape(str(raw_comment)) if raw_comment else None
         comment_line = f"\n💬 Комментарий: {comment}" if comment else ""
         text = (
             f"📥 <b>Заявка #{sid}</b>\n"
