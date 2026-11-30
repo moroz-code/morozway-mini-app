@@ -27,7 +27,14 @@ def _validate_task_config(task_type, target_chat_id=None, target_url=None):
             raise ValueError("Subscription task requires a Telegram chat ID")
         from urllib.parse import urlparse
         parsed = urlparse(str(target_url or "").strip())
-        if chat_id >= 0 or parsed.scheme != "https" or parsed.hostname not in ("t.me", "telegram.me"):
+        if (
+            chat_id >= 0
+            or parsed.scheme != "https"
+            or parsed.hostname not in ("t.me", "telegram.me")
+            or not parsed.path.strip("/")
+            or parsed.username
+            or parsed.password
+        ):
             raise ValueError("Subscription task requires a negative chat ID and Telegram HTTPS URL")
         return task_type, chat_id, str(target_url).strip()
     return task_type, None, None
