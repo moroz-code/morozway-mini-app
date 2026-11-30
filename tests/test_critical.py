@@ -377,6 +377,56 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(task["target_chat_id"], -1001234567890)
         self.assertEqual(task["user_status"], "completed")
 
+    async def test_subscription_task_api_verifies_membership_before_reward(self):
+        await database.register_user(853, "api_subscriber", "API Subscriber")
+        await database.activate_user(853)
+        task_id = await extended_db.create_task(
+            "Подписка API", "Подпишись", "", 6, 1,
+            task_type="subscribe", target_chat_id=-1001234567890,
+            target_url="https://t.me/example_channel",
+        )
+        bot_instance = SimpleNamespace(
+            get_chat_member=AsyncMock(return_value=SimpleNamespace(status="member"))
+        )
+        request = SimpleNamespace(
+            match_info={"task_id": str(task_id)},
+            app={"bot": bot_instance},
+        )
+        with (
+            patch("bot.api.authenticated_user", new=AsyncMock(return_value={"id": 853})),
+            patch("bot.api.is_user_frozen", new=AsyncMock(return_value=False)),
+            patch("bot.api.is_chat_member", return_value=True),
+        ):
+            response = await api.task_complete_handler(request)
+        self.assertEqual(response.status, 200)
+        result = await response.json()
+        self.assertEqual(result["reward"], 6)
+        self.assertEqual((await database.get_user_stats(853))["balance"], 6)
+
+    async def test_subscription_task_api_does_not_reward_non_member(self):
+        await database.register_user(854, "nonmember", "Non Member")
+        await database.activate_user(854)
+        task_id = await extended_db.create_task(
+            "Подписка API 2", "Подпишись", "", 6, 1,
+            task_type="subscribe", target_chat_id=-1001234567891,
+            target_url="https://t.me/example_channel_2",
+        )
+        bot_instance = SimpleNamespace(
+            get_chat_member=AsyncMock(return_value=SimpleNamespace(status="left"))
+        )
+        request = SimpleNamespace(
+            match_info={"task_id": str(task_id)},
+            app={"bot": bot_instance},
+        )
+        with (
+            patch("bot.api.authenticated_user", new=AsyncMock(return_value={"id": 854})),
+            patch("bot.api.is_user_frozen", new=AsyncMock(return_value=False)),
+            patch("bot.api.is_chat_member", return_value=False),
+        ):
+            response = await api.task_complete_handler(request)
+        self.assertEqual(response.status, 409)
+        self.assertEqual((await database.get_user_stats(854))["balance"], 0)
+
     async def test_direct_task_global_limit_is_atomic(self):
         await database.register_user(851, "first", "First")
         await database.register_user(852, "second", "Second")
