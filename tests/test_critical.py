@@ -31,6 +31,7 @@ os.environ.setdefault("ADMIN_ID", "1")
 import bot.database as database
 import bot.extended_db as extended_db
 import bot.api as api
+import bot.main as main
 from bot.tasks_admin import parse_task
 from bot.subscriptions import chat_member_status_value, is_chat_member
 
@@ -850,6 +851,55 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
         stats = await database.get_user_stats(602)
         self.assertEqual(stats["balance"], 100)
 
+
+    async def test_open_bot_deep_link_completes_only_after_all_gates(self):
+        await database.register_user(855, "openbot", "Open Bot")
+        await database.activate_user(855)
+        task_id = await extended_db.create_task(
+            "Открыть MOROZWAY", "Нажми Start", "", 5, 0, task_type="open_bot"
+        )
+        message = SimpleNamespace(
+            from_user=SimpleNamespace(id=855, username="openbot", first_name="Open Bot"),
+            chat=SimpleNamespace(id=855),
+            answer=AsyncMock(),
+        )
+        command = SimpleNamespace(args=f"task_{task_id}")
+        with (
+            patch("bot.main.is_user_blocked", new=AsyncMock(return_value=False)),
+            patch("bot.main.is_user_frozen", new=AsyncMock(return_value=False)),
+            patch("bot.main.get_app_setting", new=AsyncMock(return_value="0")),
+            patch("bot.main.join_channel_ready", new=AsyncMock(return_value=True)),
+            patch("bot.main.check_user_subscriptions", new=AsyncMock(return_value=[])),
+            patch("bot.main.show_access", new=AsyncMock()),
+        ):
+            await main.start(message, command)
+        self.assertEqual((await database.get_user_stats(855))["balance"], 5)
+        message.answer.assert_awaited_once()
+        self.assertIn("Начислено: +5", message.answer.await_args.args[0])
+
+    async def test_open_bot_deep_link_does_not_reward_during_maintenance(self):
+        await database.register_user(856, "openbot2", "Open Bot 2")
+        await database.activate_user(856)
+        task_id = await extended_db.create_task(
+            "Открыть MOROZWAY 2", "Нажми Start", "", 5, 0, task_type="open_bot"
+        )
+        message = SimpleNamespace(
+            from_user=SimpleNamespace(id=856, username="openbot2", first_name="Open Bot 2"),
+            chat=SimpleNamespace(id=856),
+            answer=AsyncMock(),
+        )
+        command = SimpleNamespace(args=f"task_{task_id}")
+        with (
+            patch("bot.main.is_user_blocked", new=AsyncMock(return_value=False)),
+            patch("bot.main.is_user_frozen", new=AsyncMock(return_value=False)),
+            patch("bot.main.get_app_setting", new=AsyncMock(return_value="1")),
+            patch("bot.main.join_channel_ready", new=AsyncMock(return_value=True)),
+            patch("bot.main.check_user_subscriptions", new=AsyncMock(return_value=[])),
+            patch("bot.main.show_access", new=AsyncMock()),
+        ):
+            await main.start(message, command)
+        self.assertEqual((await database.get_user_stats(856))["balance"], 0)
+        message.answer.assert_not_awaited()
 
 if __name__ == "__main__":
     unittest.main()
