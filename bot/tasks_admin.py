@@ -5,6 +5,8 @@ from aiogram.filters import Command
 from aiogram.types import Message, CallbackQuery
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
+from bot.subscriptions import chat_member_status_value
+
 from bot.extended_db import (
     create_task, get_tasks, get_task,
     update_task, toggle_task, delete_task
@@ -160,9 +162,13 @@ async def task_actions(query: CallbackQuery):
             for task in tasks:
                 task_id, title, description, comment, reward, screenshots, active = task[:7]
                 status = "🟢 Активно" if active else "🔴 Выключено"
+                task_type = str(task[7] or "proof") if len(task) > 7 else "proof"
+                target_chat_id = task[8] if len(task) > 8 else None
                 await query.message.answer(
                     f"#{task_id} — {title}\n"
                     f"{status}\n"
+                    f"Тип: {task_type}\n"
+                    f"Чат: {target_chat_id or '—'}\n"
                     f"Награда: {reward} ⭐\n"
                     f"Скриншотов: {screenshots}",
                     reply_markup=task_keyboard(task)
@@ -228,6 +234,16 @@ async def receive_task_data(message: Message):
 
     try:
         title, description, comment, reward, screenshots, task_type, target_chat_id, target_url = parse_task(message.text)
+        if task_type == "subscribe":
+            try:
+                bot_info = await message.bot.get_me()
+                bot_member = await message.bot.get_chat_member(target_chat_id, bot_info.id)
+            except Exception:
+                await message.answer("Не удалось проверить канал. Убедись, что ID верный и бот добавлен в канал.")
+                return
+            if chat_member_status_value(bot_member) not in ("administrator", "creator"):
+                await message.answer("Для проверки подписок добавь MOROZWAY-бота администратором целевого канала и повтори отправку.")
+                return
         if action == "add":
             new_id = await create_task(
                 title, description, comment, reward, screenshots,
