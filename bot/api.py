@@ -39,6 +39,7 @@ from bot.extended_db import (
     clear_pending_task_submission,
     get_tasks,
     get_task,
+    has_pending_submission,
 )
 from bot.subscriptions import check_user_subscriptions, get_required_chats, chat_member_status_value
 
@@ -388,6 +389,10 @@ async def submit_start(request):
     task = await get_task(task_id)
     if not task or not task[6]:
         raise web.HTTPBadRequest(text="Task not found or inactive")
+    if await has_pending_submission(user_id):
+        raise web.HTTPConflict(
+            text="У тебя уже есть заявка на проверке. Дождись решения администратора."
+        )
     required = max(1, min(20, int(task[5])))
     created = await create_pending_task_submission(
         user_id, task_id, str(task[1]), int(task[4]), required,
