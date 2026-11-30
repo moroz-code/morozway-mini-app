@@ -183,6 +183,10 @@ async def init_extra_db():
             )
         """)
         await db.execute("""
+            CREATE INDEX IF NOT EXISTS idx_pending_task_submissions_task
+            ON pending_task_submissions(task_id)
+        """)
+        await db.execute("""
             CREATE TABLE IF NOT EXISTS pending_task_submission_photos (
                 telegram_id INTEGER NOT NULL,
                 photo_index INTEGER NOT NULL,
