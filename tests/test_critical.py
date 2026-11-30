@@ -120,6 +120,13 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
                 await api.authenticated_user(request)
         check_subs.assert_awaited_once_with(bot_instance, 123)
 
+    def test_admin_html_escapes_user_and_channel_text(self):
+        source = (ROOT / "bot" / "admin_panel.py").read_text(encoding="utf-8")
+        self.assertIn("from html import escape as html_escape", source)
+        self.assertIn('html_escape(str(details.get("task_title")', source)
+        self.assertIn('html_escape(str(raw_comment))', source)
+        self.assertIn('html_escape(str(title))', source)
+
     def test_admin_text_handlers_are_scoped_to_pending_admin_actions(self):
         for relative_path, function_name, state_name in (
             ("bot/admin_panel.py", "handle_custom_reject_reason", "pending_reject_custom"),
