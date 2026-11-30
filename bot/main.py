@@ -70,10 +70,12 @@ dp.include_router(tasks_admin_router)
 MINI_APP_URL = "https://moroz-code.github.io/morozway-mini-app/app/"
 
 async def join_channel_ready():
+    chats = await get_required_chats()
+    if not chats:
+        return False
     link = await get_app_setting("join_link")
     if not link:
         return True
-    chats = await get_required_chats()
     return any(chat[2] == link for chat in chats)
 
 
@@ -83,6 +85,13 @@ async def show_access(chat_id: int, user_id: int):
             chat_id,
             "🚫 Ваш аккаунт заблокирован.\n"
             "Если считаете, что это ошибка — напишите в поддержку: /support"
+        )
+        return
+
+    if not await get_required_chats() and not await get_app_setting("join_link"):
+        await bot.send_message(
+            chat_id,
+            "Доступ временно закрыт: владелец ещё не настроил обязательные каналы. Попробуй позже."
         )
         return
 
@@ -195,6 +204,16 @@ async def check_subscriptions_callback(query: CallbackQuery):
 
     if await is_user_blocked(user_id):
         await query.answer("Ваш аккаунт заблокирован.", show_alert=True)
+        return
+
+    if not await get_required_chats():
+        join_link = await get_app_setting("join_link")
+        text = (
+            "Канал ещё не зарегистрирован. Подай заявку по ссылке из предыдущего сообщения."
+            if join_link
+            else "Обязательные каналы ещё не настроены владельцем."
+        )
+        await query.answer(text, show_alert=True)
         return
 
     if not await join_channel_ready():
@@ -875,7 +894,11 @@ async def preflight_cmd(message: Message):
 
     chats = await get_required_chats()
     if not chats:
-        checks.append(("Обязательные подписки", True, "не настроены"))
+        checks.append((
+            "Обязательные подписки",
+            False,
+            "не настроены; добавь канал через /addchannel ID | Название | Ссылка | channel",
+        ))
     elif bot_info:
         for chat_id, title, _link, _chat_type in chats:
             try:
@@ -889,6 +912,8 @@ async def preflight_cmd(message: Message):
                 ))
             except Exception as exc:
                 checks.append((f"Канал: {title}", False, f"не удалось проверить: {type(exc).__name__}"))
+    else:
+        checks.append(("Обязательные подписки", False, "не удалось проверить права бота"))
 
     maintenance = await get_app_setting("maintenance") or "0"
     checks.append((
@@ -903,8 +928,16 @@ async def preflight_cmd(message: Message):
         async with aiohttp.ClientSession(timeout=timeout) as session:
             async with session.get(f"http://127.0.0.1:{port}/api/health") as response:
                 payload = await response.json(content_type=None)
-                ok = response.status == 200 and payload.get("ok") is True
-                checks.append(("Локальный API", ok, f"HTTP {response.status} · {payload}"))
+                ok = (
+                    response.status == 200
+                    and payload.get("ok") is True
+                    and payload.get("ready") is True
+                )
+                checks.append((
+                    "Локальный API",
+                    ok,
+                    f"HTTP {response.status} · {'готов к запуску' if ok else 'сервис работает, но предстартовые условия не выполнены'} · {payload}",
+                ))
     except Exception as exc:
         checks.append(("Локальный API", False, type(exc).__name__))
 
