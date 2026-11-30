@@ -171,6 +171,13 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
         self.assertIn('Раздел не запущен', script)
         self.assertIn('id="morozwayTaskList"', script)
 
+    def test_referral_links_use_only_validated_telegram_urls(self):
+        api = (ROOT / "app" / "static" / "api.js").read_text(encoding="utf-8")
+        self.assertIn('profileReferralLink.textContent = referralUrlValid ? referralUrl', api)
+        self.assertIn('referralLink.textContent = referralUrlValid ? referralUrl', api)
+        self.assertNotIn('referralLink.textContent = data.referral_link', api)
+        self.assertIn('button.disabled = !referralUrlValid', api)
+
     def test_frontend_resets_private_state_when_telegram_account_changes(self):
         source = (ROOT / "app" / "static" / "api.js").read_text(encoding="utf-8")
         self.assertIn("window.MOROZWAY_RESET_ACCOUNT_STATE = resetAccountState", source)
