@@ -4,9 +4,12 @@ import hmac
 import hashlib
 import time
 import logging
+import re
 from urllib.parse import parse_qsl
 
 from aiohttp import web
+
+from bot.runtime import is_polling_active
 from aiogram.types import (
     InputMediaPhoto,
     BufferedInputFile,
@@ -110,6 +113,8 @@ async def authenticated_user(request):
         raise web.HTTPForbidden(text="User is blocked")
     if not await get_user_active(user_id):
         raise web.HTTPForbidden(text="User is not activated")
+    if not await get_required_chats():
+        raise web.HTTPServiceUnavailable(text="Required subscriptions are not configured")
     missing = await check_user_subscriptions(request.app["bot"], user_id)
     if missing:
         raise web.HTTPForbidden(text="Required subscriptions are missing")
@@ -119,9 +124,23 @@ async def authenticated_user(request):
 
 
 async def health(request):
-    payload = {"ok": True, "service": "morozway-api"}
-    payload.update(request.app.get("startup_preflight", {}))
-    return web.json_response(payload)
+    # Liveness stays HTTP 200; launch readiness is reported separately.
+    payload = await startup_preflight(request.app["bot"])
+    payload["polling_active"] = is_polling_active()
+    payload["launch_ready"] = all((
+        payload.get("telegram_api_ok") is True,
+        payload.get("polling_ready") is True,
+        payload.get("polling_active") is True,
+        payload.get("required_chats_configured") is True,
+        payload.get("required_chats_ok") is True,
+        payload.get("admin_configured") is True,
+        payload.get("maintenance_off") is True,
+    ))
+    return web.json_response({
+        "ok": True,
+        "service": "morozway-api",
+        **payload,
+    })
 
 
 async def startup_preflight(bot) -> dict:
@@ -130,6 +149,7 @@ async def startup_preflight(bot) -> dict:
         "telegram_api_ok": False,
         "polling_ready": False,
         "required_chats_ok": False,
+        "required_chats_configured": False,
         "required_chat_count": 0,
         "admin_configured": bool(ADMIN_ID),
         "maintenance_off": False,
@@ -150,6 +170,7 @@ async def startup_preflight(bot) -> dict:
     try:
         chats = await get_required_chats()
         result["required_chat_count"] = len(chats)
+        result["required_chats_configured"] = bool(chats)
         all_admin = True
         for chat_id, _title, _link, _chat_type in chats:
             try:
@@ -441,6 +462,8 @@ async def _auth_basic_user(request):
         raise web.HTTPForbidden(text="User is blocked")
     if await is_user_frozen(user_id):
         raise web.HTTPForbidden(text="Account is frozen")
+    if not await get_required_chats():
+        raise web.HTTPServiceUnavailable(text="Required subscriptions are not configured")
     if (await get_app_setting("maintenance") or "0") == "1":
         raise web.HTTPServiceUnavailable(text="Maintenance mode")
     return user
@@ -533,20 +556,26 @@ async def withdrawals_handler(request):
 
     method = str(payload.get("method", "stars")).strip()
     destination = str(payload.get("destination", "")).strip()
+    request_id = str(payload.get("request_id", "")).strip()
+    if request_id and not re.fullmatch(r"[A-Za-z0-9_-]{16,80}", request_id):
+        raise web.HTTPBadRequest(text="Invalid request_id")
     min_amt_raw = await get_app_setting("min_withdrawal_amount") or "10"
     try:
         min_amt = max(1, int(min_amt_raw))
     except ValueError:
         min_amt = 10
 
-    res = await create_withdrawal_request(user_id, amount, method, destination, min_amount=min_amt)
+    res = await create_withdrawal_request(
+        user_id, amount, method, destination,
+        min_amount=min_amt, request_id=request_id or None,
+    )
     if not res.get("ok"):
         return web.json_response(res, status=400)
 
     bot = request.app.get("bot")
     admin_chat_id = ADMIN_ID or int(os.getenv("ADMIN_ID", "0") or "0")
     admin_notified = False
-    if bot and admin_chat_id:
+    if bot and admin_chat_id and not res.get("duplicate"):
         uname = f"@{user.get('username')}" if user.get("username") else "—"
         fname = user.get("first_name") or "—"
         try:
