@@ -40,7 +40,7 @@ from bot.extended_db import (
     get_tasks,
     get_task,
 )
-from bot.subscriptions import check_user_subscriptions, get_required_chats
+from bot.subscriptions import check_user_subscriptions, get_required_chats, chat_member_status_value
 
 logger = logging.getLogger(__name__)
 
@@ -152,7 +152,7 @@ async def startup_preflight(bot) -> dict:
         for chat_id, _title, _link, _chat_type in chats:
             try:
                 member = await bot.get_chat_member(chat_id, bot_info.id)
-                status = str(getattr(member, "status", "")).lower()
+                status = chat_member_status_value(member)
                 if status not in ("administrator", "creator"):
                     all_admin = False
             except Exception:
