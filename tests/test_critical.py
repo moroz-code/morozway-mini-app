@@ -166,7 +166,11 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
         ):
             response = await api.captcha_new(request)
         self.assertEqual(response.status, 503)
-        self.assertEqual(response.text, '{"ok": false, "error": "required_subscriptions_not_configured", "message": "Владелец ещё не настроил обязательные каналы."}')
+        self.assertEqual(json.loads(response.text), {
+            "ok": False,
+            "error": "required_subscriptions_not_configured",
+            "message": "Владелец ещё не настроил обязательные каналы.",
+        })
         check_subs.assert_not_awaited()
 
     def test_admin_text_handlers_are_scoped_to_pending_admin_actions(self):
