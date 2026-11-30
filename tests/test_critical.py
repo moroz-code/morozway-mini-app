@@ -446,6 +446,13 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await database.get_user_stats(851))["balance"], 3)
         self.assertEqual((await database.get_user_stats(852))["balance"], 0)
 
+    def test_subscription_task_requires_a_specific_channel_link(self):
+        with self.assertRaises(ValueError):
+            parse_task(
+                "Название: Bad\nОписание: Bad\nТип: subscribe\nНаграда: 2\n"
+                "ID чата: -100123\nСсылка: https://t.me/"
+            )
+
     def test_admin_task_parser_supports_verified_task_types(self):
         subscribe = parse_task(
             "Название: Подписка\nОписание: Подпишись\nТип: subscribe\n"
