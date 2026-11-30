@@ -397,20 +397,20 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
 
     def test_admin_task_parser_supports_verified_task_types(self):
         subscribe = parse_task(
-            "Название: Подписка\\nОписание: Подпишись\\nТип: subscribe\\n"
-            "Награда: 5\\nID чата: -1001234567890\\nСсылка: https://t.me/example_channel"
+            "Название: Подписка\nОписание: Подпишись\nТип: subscribe\n"
+            "Награда: 5\nID чата: -1001234567890\nСсылка: https://t.me/example_channel"
         )
         self.assertEqual(subscribe[5], "subscribe")
         self.assertEqual(subscribe[6], -1001234567890)
         self.assertEqual(subscribe[7], "https://t.me/example_channel")
         open_bot = parse_task(
-            "Название: Открой бота\\nОписание: Нажми Start\\nТип: open_bot\\nНаграда: 2"
+            "Название: Открой бота\nОписание: Нажми Start\nТип: open_bot\nНаграда: 2"
         )
         self.assertEqual(open_bot[5], "open_bot")
         with self.assertRaises(ValueError):
             parse_task(
-                "Название: Bad\\nОписание: Bad\\nТип: subscribe\\nНаграда: 2\\n"
-                "ID чата: -100123\\nСсылка: https://example.com"
+                "Название: Bad\nОписание: Bad\nТип: subscribe\nНаграда: 2\n"
+                "ID чата: -100123\nСсылка: https://example.com"
             )
 
     async def test_duplicate_screenshot_is_rejected_and_reported(self):
