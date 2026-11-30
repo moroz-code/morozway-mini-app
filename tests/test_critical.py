@@ -6,6 +6,7 @@
 - сохранение скриншотов/хэшей, однократная проверка заявки, причина отклонения и уведомления
 """
 import ast
+import json
 import aiosqlite
 import os
 import sys
