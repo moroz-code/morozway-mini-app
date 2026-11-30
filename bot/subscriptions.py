@@ -7,6 +7,20 @@ logger = logging.getLogger(__name__)
 from bot.database import DB_PATH, revoke_referral_reward
 
 
+def chat_member_status_value(member_or_status) -> str:
+    """Normalize aiogram str-enum statuses and plain test/string values."""
+    status = getattr(member_or_status, "status", member_or_status)
+    value = getattr(status, "value", status)
+    return str(value).lower().rsplit(".", 1)[-1]
+
+
+def is_chat_member(member) -> bool:
+    status = chat_member_status_value(member)
+    return status in ("member", "administrator", "creator") or (
+        status == "restricted" and bool(getattr(member, "is_member", False))
+    )
+
+
 async def add_required_chat(chat_id, title, invite_link, chat_type="channel"):
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute("""
