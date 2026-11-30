@@ -573,7 +573,9 @@ function openDirectTask(task) {
   let validUrl = false;
   try {
     const parsed = new URL(url);
-    validUrl = parsed.protocol === "https:" && ["t.me", "telegram.me"].includes(parsed.hostname);
+    validUrl = parsed.protocol === "https:" &&
+      ["t.me", "telegram.me"].includes(parsed.hostname) &&
+      parsed.pathname !== "/";
   } catch {}
   if (openButton) {
     openButton.disabled = !validUrl;
@@ -583,23 +585,34 @@ function openDirectTask(task) {
       if (window.Telegram?.WebApp?.openTelegramLink) window.Telegram.WebApp.openTelegramLink(url);
       else window.location.href = url;
       if (notice) notice.textContent = type === "open_bot"
-        ? "Нажми Start в боте. Награда начислится автоматически."
+        ? "Нажми Start в боте, затем вернись и проверь выполнение."
         : "Подпишись на канал, затем вернись сюда и нажми проверку.";
     };
   }
   if (verifyButton) {
-    verifyButton.hidden = type !== "subscribe";
-    verifyButton.disabled = type !== "subscribe";
+    verifyButton.hidden = !["subscribe", "open_bot"].includes(type);
+    verifyButton.disabled = !["subscribe", "open_bot"].includes(type);
+    verifyButton.textContent = type === "open_bot" ? "Проверить выполнение" : "Проверить подписку";
     verifyButton.onclick = async () => {
       verifyButton.disabled = true;
-      if (notice) notice.textContent = "Проверяем подписку…";
+      if (notice) notice.textContent = type === "open_bot" ? "Обновляем статус…" : "Проверяем подписку…";
       try {
-        const result = await window.MOROZWAY_COMPLETE_SUBSCRIBE_TASK(taskId);
-        if (notice) notice.textContent = result.duplicate
-          ? "Это задание уже было засчитано."
-          : "Готово! Начислено +" + result.reward + " ★";
+        if (type === "subscribe") {
+          const result = await window.MOROZWAY_COMPLETE_SUBSCRIBE_TASK(taskId);
+          if (notice) notice.textContent = result.duplicate
+            ? "Это задание уже было засчитано."
+            : "Готово! Начислено +" + result.reward + " ★";
+        } else {
+          const data = await window.MOROZWAY_REFRESH?.();
+          const current = Array.isArray(data?.tasks)
+            ? data.tasks.find(item => Number(item.id) === taskId)
+            : null;
+          if (notice) notice.textContent = current?.user_status === "completed"
+            ? "Готово! Задание засчитано, награда начислена."
+            : "Пока не засчитано. Открой бота по кнопке выше и нажми Start.";
+        }
       } catch (error) {
-        if (notice) notice.textContent = String(error.message || "Не удалось проверить подписку.");
+        if (notice) notice.textContent = String(error.message || "Не удалось проверить выполнение.");
       } finally {
         verifyButton.disabled = false;
       }
