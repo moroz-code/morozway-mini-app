@@ -127,42 +127,15 @@ function openCase() {
     screen.innerHTML = `
       <div class="screen-header">
         <button class="case-back" onclick="closeCase()" aria-label="Назад">‹</button>
-        <h2 class="screen-title">Кейс</h2>
+        <h2 class="screen-title">Кейсы</h2>
         <div class="screen-balance-pill"><span id="caseBalancePill">0</span> ★</div>
       </div>
-
-      
-      <div class="case-balance" id="caseBalance">0 ★</div>
-      <p class="case-cost">Временно недоступно</p>
-
-      <div class="case-roulette">
-        <div class="case-pointer"></div>
-        <div class="case-track" id="caseTrack">
-          <div class="case-prize">🧸<small>Мишка</small></div>
-          <div class="case-prize">💐<small>Букет</small></div>
-          <div class="case-prize">🎂<small>Торт</small></div>
-          <div class="case-prize">💍<small>Кольцо</small></div>
-          <div class="case-prize">🚀<small>Ракета</small></div>
-          <div class="case-prize">⚪<small>Пусто</small></div>
-        </div>
+      <div class="screen-card" style="padding:20px;text-align:center;margin-top:18px">
+        <div style="font-size:30px;margin-bottom:10px">🎁</div>
+        <h3 style="margin:0 0 8px">Раздел не запущен</h3>
+        <p style="color:var(--text-muted);font-size:13px;margin:0">Здесь пока нет доступных функций. Баланс и Stars не затрагиваются.</p>
       </div>
-
-      <h3 style="font-size:15px;margin:0 0 12px;color:#fff">🎁 Призы</h3>
-      <div class="case-odds">
-        <div>🧸<b>Мишка</b></div>
-        <div>🚀<b>Ракета</b></div>
-        <div>💐<b>Букет</b></div>
-        <div>🎂<b>Торт</b></div>
-        <div>💍<b>Кольцо</b></div>
-        <div>⚪<b>Пусто</b></div>
-      </div>
-
-      <button class="case-spin" id="spinButton" onclick="spinCase()" disabled>Скоро</button>
-      <p id="caseResult" style="text-align:center;font-size:14px;color:var(--text-secondary);min-height:20px"></p>
-
-      <h3 style="font-size:15px;margin:18px 0 10px;color:#fff">📜 История</h3>
-      <div id="caseHistory" class="case-history"><p style="color:var(--text-muted);font-size:13px">Пока пусто</p></div>
-    `;
+    `
     document.querySelector(".app").appendChild(screen);
   }
 
@@ -350,7 +323,7 @@ function openReferrals() {
       <div class="ref-reward-hero">
         <div class="ref-reward-label">за друга после активации аккаунта</div>
         <div class="ref-reward-value">+<span id="refRewardNum">2</span> <span class="star">★</span></div>
-        <div class="ref-link-box" id="referralLink">https://t.me/morozwayapp?start=refdemo</div>
+        <div class="ref-link-box" id="referralLink">Ссылка загрузится после авторизации</div>
       </div>
 
       <div class="ref-mini-stats">
@@ -447,32 +420,7 @@ function openTasks() {
         <div class="screen-balance-pill"><span id="tasksTopBalance">0</span> ★</div>
       </div>
 
-      <div class="tasks-list">
-        <button type="button" class="task-item" onclick="openTaskCategory('comments')">
-          <span class="task-item-icon">💬</span>
-          <span class="task-item-body">
-            <b>Рассылка комментариев</b>
-            <small>1 шт.</small>
-          </span>
-          <span class="task-item-arrow">›</span>
-        </button>
-        <button type="button" class="task-item" onclick="openTaskCategory('subs')">
-          <span class="task-item-icon">📣</span>
-          <span class="task-item-body">
-            <b>Подписки</b>
-            <small>10 шт.</small>
-          </span>
-          <span class="task-item-arrow">›</span>
-        </button>
-        <button type="button" class="task-item" onclick="openTaskCategory('boosts')">
-          <span class="task-item-icon">🚀</span>
-          <span class="task-item-body">
-            <b>Бусты на канал</b>
-            <small>1 шт.</small>
-          </span>
-          <span class="task-item-arrow">›</span>
-        </button>
-      </div>
+      <p class="task-empty" style="padding:10px 4px;color:var(--text-muted);font-size:13px">Задания загружаются с сервера. Награда начисляется после проверки.</p>
 
       <div id="morozwayTaskList"></div>
     `;
@@ -504,16 +452,15 @@ function openTaskCategory(category) {
   }
 }
 
-window.commentTaskConfig = {
-  title: "Рассылка комментариев",
-  reward: 2,
-  requiredScreenshots: 10,
-  description: "Выполни задание по инструкции и приложи скриншоты для проверки.",
-  commentText: "Здесь будет текст комментария, который задаёт администратор.",
-  imageUrl: ""
-};
+window.commentTaskConfig = null;
 
 function openCommentTasks() {
+  const config = window.commentTaskConfig;
+  if (!config || !Number.isSafeInteger(Number(config.taskId)) || Number(config.taskId) <= 0) {
+    const notice = document.getElementById("notice");
+    if (notice) notice.textContent = "Сначала выбери активное задание из списка.";
+    return;
+  }
   let screen = document.getElementById("commentTaskScreen");
 
   if (!screen) {
