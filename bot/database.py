@@ -1,6 +1,7 @@
 import os
 import hashlib
 import json
+import re
 import secrets
 import time
 from datetime import datetime, timezone
@@ -935,6 +936,16 @@ async def create_withdrawal_request(
     dest_clean = (destination or "").strip()[:160]
     if not dest_clean:
         return {"ok": False, "error": "missing_destination", "message": "Укажите реквизиты или получателя"}
+    if method_clean.lower() == "stars":
+        username_ok = re.fullmatch(r"@?[A-Za-z0-9_]{5,32}", dest_clean) is not None
+        numeric_id_ok = re.fullmatch(r"[0-9]{1,20}", dest_clean) is not None
+        telegram_link_ok = re.fullmatch(r"https://t\.me/[A-Za-z0-9_]{5,32}/?", dest_clean) is not None
+        if not (username_ok or numeric_id_ok or telegram_link_ok):
+            return {
+                "ok": False,
+                "error": "invalid_destination",
+                "message": "Укажите Telegram username, ссылку t.me или числовой Telegram ID",
+            }
 
     req_token = secrets.token_hex(8)
     op_key = f"withdrawal_hold:{telegram_id}:{req_token}"
