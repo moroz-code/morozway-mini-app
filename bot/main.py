@@ -212,13 +212,7 @@ async def handle_required_chat_membership(update: ChatMemberUpdated):
     old_member = update.old_chat_member
     new_member = update.new_chat_member
 
-    def is_member(member):
-        status = str(getattr(member, "status", "")).lower()
-        return status in ("member", "administrator", "creator") or (
-            status == "restricted" and bool(getattr(member, "is_member", False))
-        )
-
-    if is_member(old_member) and not is_member(new_member):
+    if is_chat_member(old_member) and not is_chat_member(new_member):
         user_id = int(new_member.user.id)
         await revoke_referral_reward(
             user_id,
