@@ -32,6 +32,29 @@ extended_db.SUBMISSIONS_DIR = TEST_DB.parent / "morozway_test_submissions"
 
 
 class TestCritical(unittest.IsolatedAsyncioTestCase):
+    def test_main_admin_guard_is_defined_and_checks_telegram_user(self):
+        source = (ROOT / "bot" / "main.py").read_text(encoding="utf-8")
+        module = ast.parse(source)
+        helper = next(
+            (node for node in module.body
+             if isinstance(node, ast.FunctionDef) and node.name == "is_admin"),
+            None,
+        )
+        self.assertIsNotNone(helper, "main.py uses is_admin but must define it")
+        loaded_names = {
+            node.id for node in ast.walk(helper)
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)
+        }
+        self.assertIn("ADMIN_ID", loaded_names)
+        self.assertTrue(any(
+            isinstance(node, ast.Constant) and node.value == "from_user"
+            for node in ast.walk(helper)
+        ))
+        self.assertTrue(any(
+            isinstance(node, ast.Attribute) and node.attr == "id"
+            for node in ast.walk(helper)
+        ))
+
     def test_preflight_does_not_shadow_is_admin_helper(self):
         source = (ROOT / "bot" / "main.py").read_text(encoding="utf-8")
         module = ast.parse(source)

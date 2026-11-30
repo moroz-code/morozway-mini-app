@@ -42,6 +42,13 @@ ADMIN_ID = int(os.getenv("ADMIN_ID", "0"))
 if not BOT_TOKEN:
     raise RuntimeError("BOT_TOKEN не найден в .env")
 
+
+def is_admin(message: Message) -> bool:
+    """Единая проверка прав администратора для команд основного бота."""
+    user = getattr(message, "from_user", None)
+    return bool(user and ADMIN_ID and user.id == ADMIN_ID)
+
+
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
 
