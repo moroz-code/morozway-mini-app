@@ -114,6 +114,7 @@
       "morozwayTaskList",
       "morozwayLeaderboard",
       "morozwayReferralLeaderboard",
+      "refTopList",
       "withdrawHistoryList"
     ].forEach(id => {
       const element = document.getElementById(id);
