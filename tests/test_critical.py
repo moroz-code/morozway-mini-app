@@ -55,6 +55,20 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
             for node in ast.walk(helper)
         ))
 
+    def test_mini_app_url_points_to_published_app_directory(self):
+        source = (ROOT / "bot" / "main.py").read_text(encoding="utf-8")
+        module = ast.parse(source)
+        assignment = next(
+            node for node in module.body
+            if isinstance(node, ast.Assign)
+            and any(isinstance(target, ast.Name) and target.id == "MINI_APP_URL"
+                    for target in node.targets)
+        )
+        self.assertEqual(
+            ast.literal_eval(assignment.value),
+            "https://moroz-code.github.io/morozway-mini-app/app/",
+        )
+
     def test_preflight_does_not_shadow_is_admin_helper(self):
         source = (ROOT / "bot" / "main.py").read_text(encoding="utf-8")
         module = ast.parse(source)
