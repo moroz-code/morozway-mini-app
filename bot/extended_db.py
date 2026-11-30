@@ -294,7 +294,7 @@ async def create_submission(user_id, task_id=None, comment_text=None, screenshot
                 gcur = await db.execute(
                     """
                     SELECT COUNT(*) FROM task_submissions
-                    WHERE task_id=? AND status='approved'
+                    WHERE task_id=? AND status IN ('pending', 'approved')
                     """,
                     (task_id,),
                 )
@@ -656,9 +656,11 @@ async def get_tasks_for_user(user_id: int, active_only: bool = True) -> list[dic
         app_rows = await (
             await db.execute(
                 """
-                SELECT task_id, COUNT(*)
+                SELECT task_id,
+                       SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END),
+                       SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END)
                 FROM task_submissions
-                WHERE task_id IS NOT NULL AND status = 'approved'
+                WHERE task_id IS NOT NULL AND status IN ('pending', 'approved')
                 GROUP BY task_id
                 """,
             )
@@ -673,7 +675,11 @@ async def get_tasks_for_user(user_id: int, active_only: bool = True) -> list[dic
         if st in ("pending", "approved"):
             user_used_by_task[tid_int] = user_used_by_task.get(tid_int, 0) + 1
 
-    approved_global = {int(tid): int(cnt) for tid, cnt in app_rows}
+    approved_global = {int(tid): int(approved or 0) for tid, approved, _pending in app_rows}
+    reserved_global = {
+        int(tid): int(approved or 0) + int(pending or 0)
+        for tid, approved, pending in app_rows
+    }
 
     result = []
     for r in rows:
@@ -681,6 +687,7 @@ async def get_tasks_for_user(user_id: int, active_only: bool = True) -> list[dic
         max_comp = int(r[7])
         per_u_lim = int(r[8])
         g_done = approved_global.get(tid_int, 0)
+        g_reserved = reserved_global.get(tid_int, 0)
         u_used = user_used_by_task.get(tid_int, 0)
         latest = latest_by_task.get(tid_int)
 
@@ -688,7 +695,7 @@ async def get_tasks_for_user(user_id: int, active_only: bool = True) -> list[dic
             user_status = "pending"
         elif per_u_lim > 0 and u_used >= per_u_lim:
             user_status = "completed"
-        elif max_comp > 0 and g_done >= max_comp:
+        elif max_comp > 0 and g_reserved >= max_comp:
             user_status = "limit_reached"
         elif latest and latest["status"] == "rejected":
             user_status = "rejected"
