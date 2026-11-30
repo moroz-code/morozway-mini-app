@@ -850,11 +850,11 @@ async def preflight_cmd(message: Message):
             try:
                 member = await bot.get_chat_member(chat_id, bot_info.id)
                 status = str(getattr(member, "status", "")).lower()
-                is_admin = status in ("administrator", "creator")
+                bot_is_admin = status in ("administrator", "creator")
                 checks.append((
                     f"Канал: {title}",
-                    is_admin,
-                    "бот администратор" if is_admin else f"статус бота: {status}; нужны права администратора",
+                    bot_is_admin,
+                    "бот администратор" if bot_is_admin else f"статус бота: {status}; нужны права администратора",
                 ))
             except Exception as exc:
                 checks.append((f"Канал: {title}", False, f"не удалось проверить: {type(exc).__name__}"))

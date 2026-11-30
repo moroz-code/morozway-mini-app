@@ -5,6 +5,7 @@
 - блокировка / разблокировка и проверка в get_user_active
 - сохранение скриншотов/хэшей, однократная проверка заявки, причина отклонения и уведомления
 """
+import ast
 import os
 import sys
 import tempfile
@@ -31,6 +32,25 @@ extended_db.SUBMISSIONS_DIR = TEST_DB.parent / "morozway_test_submissions"
 
 
 class TestCritical(unittest.IsolatedAsyncioTestCase):
+    def test_preflight_does_not_shadow_is_admin_helper(self):
+        source = (ROOT / "bot" / "main.py").read_text(encoding="utf-8")
+        module = ast.parse(source)
+        handler = next(
+            node for node in module.body
+            if isinstance(node, ast.AsyncFunctionDef) and node.name == "preflight_cmd"
+        )
+        local_assignments = {
+            node.id for node in ast.walk(handler)
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
+        }
+        self.assertNotIn("is_admin", local_assignments)
+        self.assertTrue(any(
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "is_admin"
+            for node in ast.walk(handler)
+        ))
+
     async def asyncSetUp(self):
         if TEST_DB.exists():
             TEST_DB.unlink()
