@@ -159,6 +159,18 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
             for node in ast.walk(helper)
         ))
 
+    def test_frontend_has_no_demo_referral_or_placeholder_task_flow(self):
+        script = (ROOT / "app" / "static" / "script.js").read_text(encoding="utf-8")
+        api = (ROOT / "app" / "static" / "api.js").read_text(encoding="utf-8")
+        self.assertNotIn("refdemo", script)
+        self.assertNotIn("Здесь будет текст комментария", script)
+        self.assertIn('window.commentTaskConfig = null', script)
+        self.assertIn('Сначала выбери активное задание из списка.', script)
+        self.assertIn('Ссылка временно недоступна', api)
+        self.assertIn('button.disabled = !referralUrlValid', api)
+        self.assertIn('Раздел не запущен', script)
+        self.assertIn('id="morozwayTaskList"', script)
+
     def test_frontend_resets_private_state_when_telegram_account_changes(self):
         source = (ROOT / "app" / "static" / "api.js").read_text(encoding="utf-8")
         self.assertIn("window.MOROZWAY_RESET_ACCOUNT_STATE = resetAccountState", source)
