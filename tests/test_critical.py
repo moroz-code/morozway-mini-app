@@ -11,7 +11,9 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
+from types import SimpleNamespace
+from aiohttp import web
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -25,6 +27,7 @@ os.environ.setdefault("ADMIN_ID", "1")
 
 import bot.database as database
 import bot.extended_db as extended_db
+import bot.api as api
 
 database.DB_PATH = str(TEST_DB)
 extended_db.DB_PATH = str(TEST_DB)
@@ -32,6 +35,23 @@ extended_db.SUBMISSIONS_DIR = TEST_DB.parent / "morozway_test_submissions"
 
 
 class TestCritical(unittest.IsolatedAsyncioTestCase):
+    async def test_authenticated_api_rejects_user_missing_required_subscription(self):
+        bot_instance = object()
+        request = SimpleNamespace(
+            headers={"X-Telegram-Init-Data": "signed-test-data"},
+            app={"bot": bot_instance},
+        )
+        with (
+            patch("bot.api.verify_init_data", return_value={"id": 123}),
+            patch("bot.api.is_user_blocked", new=AsyncMock(return_value=False)),
+            patch("bot.api.get_user_active", new=AsyncMock(return_value=True)),
+            patch("bot.api.check_user_subscriptions", new=AsyncMock(return_value=[("Required", "https://t.me/example")] )) as check_subs,
+            patch("bot.api.get_app_setting", new=AsyncMock(return_value="0")),
+        ):
+            with self.assertRaises(web.HTTPForbidden):
+                await api.authenticated_user(request)
+        check_subs.assert_awaited_once_with(bot_instance, 123)
+
     def test_main_admin_guard_is_defined_and_checks_telegram_user(self):
         source = (ROOT / "bot" / "main.py").read_text(encoding="utf-8")
         module = ast.parse(source)

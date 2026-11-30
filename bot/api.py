@@ -108,6 +108,9 @@ async def authenticated_user(request):
         raise web.HTTPForbidden(text="User is blocked")
     if not await get_user_active(user_id):
         raise web.HTTPForbidden(text="User is not activated")
+    missing = await check_user_subscriptions(request.app["bot"], user_id)
+    if missing:
+        raise web.HTTPForbidden(text="Required subscriptions are missing")
     if (await get_app_setting("maintenance") or "0") == "1":
         raise web.HTTPServiceUnavailable(text="Maintenance mode")
     return user
@@ -176,10 +179,6 @@ async def submit(request):
             status=403,
         )
     bot = request.app["bot"]
-
-    missing = await check_user_subscriptions(bot, user_id)
-    if missing:
-        raise web.HTTPForbidden(text="Required subscriptions are missing")
 
     reader = await request.multipart()
     images = []
@@ -329,9 +328,6 @@ async def submit_start(request):
     if not ADMIN_ID:
         raise web.HTTPServiceUnavailable(text="ADMIN_ID is not configured")
     bot = request.app["bot"]
-    missing = await check_user_subscriptions(bot, user_id)
-    if missing:
-        raise web.HTTPForbidden(text="Required subscriptions are missing")
     try:
         payload = await request.json()
         task_id = int(payload.get("task_id", 0))
