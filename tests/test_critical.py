@@ -399,7 +399,7 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
         ):
             response = await api.task_complete_handler(request)
         self.assertEqual(response.status, 200)
-        result = await response.json()
+        result = json.loads(response.text)
         self.assertEqual(result["reward"], 6)
         self.assertEqual((await database.get_user_stats(853))["balance"], 6)
 
