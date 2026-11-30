@@ -534,6 +534,88 @@ function openCommentTasks() {
   screen.style.display = "block";
 }
 
+function openDirectTask(task) {
+  const app = document.querySelector(".app");
+  if (!app || !task || !Number.isSafeInteger(Number(task.id))) return;
+  let screen = document.getElementById("directTaskScreen");
+  if (!screen) {
+    screen = document.createElement("section");
+    screen.id = "directTaskScreen";
+    screen.className = "case-screen";
+    screen.innerHTML = `
+      <div class="screen-header">
+        <button class="case-back" onclick="closeDirectTask()" aria-label="Назад">‹</button>
+        <h2 class="screen-title" id="directTaskTitle">Задание</h2>
+        <div style="width:42px"></div>
+      </div>
+      <div class="screen-card" style="padding:18px;margin-top:12px">
+        <p id="directTaskDescription" style="font-size:14px;line-height:1.5;color:var(--text-secondary)"></p>
+        <p id="directTaskReward" style="font-weight:800;color:var(--accent);margin:12px 0"></p>
+        <button type="button" class="btn-primary" id="directTaskOpen">Открыть</button>
+        <button type="button" class="btn-ghost" id="directTaskVerify" style="margin-top:8px">Проверить подписку</button>
+        <p id="directTaskNotice" style="font-size:13px;color:var(--text-muted);text-align:center;margin-top:12px;min-height:20px"></p>
+      </div>
+    `;
+    app.appendChild(screen);
+  }
+  const taskId = Number(task.id);
+  const type = String(task.task_type || "proof");
+  const url = String(task.target_url || "").trim();
+  const title = document.getElementById("directTaskTitle");
+  const description = document.getElementById("directTaskDescription");
+  const reward = document.getElementById("directTaskReward");
+  const openButton = document.getElementById("directTaskOpen");
+  const verifyButton = document.getElementById("directTaskVerify");
+  const notice = document.getElementById("directTaskNotice");
+  if (title) title.textContent = String(task.title || "Задание");
+  if (description) description.textContent = String(task.description || "Выполни условие задания.");
+  if (reward) reward.textContent = "+" + Math.max(0, Number(task.reward) || 0) + " ★";
+  let validUrl = false;
+  try {
+    const parsed = new URL(url);
+    validUrl = parsed.protocol === "https:" && ["t.me", "telegram.me"].includes(parsed.hostname);
+  } catch {}
+  if (openButton) {
+    openButton.disabled = !validUrl;
+    openButton.textContent = type === "open_bot" ? "Открыть бота" : "Открыть канал";
+    openButton.onclick = () => {
+      if (!validUrl) return;
+      if (window.Telegram?.WebApp?.openTelegramLink) window.Telegram.WebApp.openTelegramLink(url);
+      else window.location.href = url;
+      if (notice) notice.textContent = type === "open_bot"
+        ? "Нажми Start в боте. Награда начислится автоматически."
+        : "Подпишись на канал, затем вернись сюда и нажми проверку.";
+    };
+  }
+  if (verifyButton) {
+    verifyButton.hidden = type !== "subscribe";
+    verifyButton.disabled = type !== "subscribe";
+    verifyButton.onclick = async () => {
+      verifyButton.disabled = true;
+      if (notice) notice.textContent = "Проверяем подписку…";
+      try {
+        const result = await window.MOROZWAY_COMPLETE_SUBSCRIBE_TASK(taskId);
+        if (notice) notice.textContent = result.duplicate
+          ? "Это задание уже было засчитано."
+          : "Готово! Начислено +" + result.reward + " ★";
+      } catch (error) {
+        if (notice) notice.textContent = String(error.message || "Не удалось проверить подписку.");
+      } finally {
+        verifyButton.disabled = false;
+      }
+    };
+  }
+  if (notice) notice.textContent = type === "open_bot"
+    ? "Открой бота и нажми Start для автоматического начисления."
+    : "Подпишись на канал, затем проверь подписку.";
+  screen.style.display = "block";
+}
+
+function closeDirectTask() {
+  const screen = document.getElementById("directTaskScreen");
+  if (screen) screen.style.display = "none";
+}
+
 function closeCommentTasks() {
   const s = document.getElementById("commentTaskScreen");
   if (s) s.style.display = "none";
