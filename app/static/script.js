@@ -349,8 +349,8 @@ function openReferrals() {
       </div>
 
       <div class="ref-actions">
-        <button type="button" class="btn-primary" id="copyRefLink">Скопировать</button>
-        <button type="button" class="btn-ghost" id="shareRefLink">Поделиться</button>
+        <button type="button" class="btn-primary" id="copyRefLink" disabled>Скопировать</button>
+        <button type="button" class="btn-ghost" id="shareRefLink" disabled>Поделиться</button>
       </div>
     `;
     document.querySelector(".app").appendChild(screen);
