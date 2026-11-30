@@ -365,6 +365,8 @@ async def _auth_basic_user(request):
     user_id = int(user["id"])
     if await is_user_blocked(user_id):
         raise web.HTTPForbidden(text="User is blocked")
+    if await is_user_frozen(user_id):
+        raise web.HTTPForbidden(text="Account is frozen")
     if (await get_app_setting("maintenance") or "0") == "1":
         raise web.HTTPServiceUnavailable(text="Maintenance mode")
     return user
