@@ -354,6 +354,7 @@
       const status = String(task.user_status || "available");
       const statusLabels = {
         pending: "На проверке",
+        pending_other: "Другая заявка на проверке",
         completed: "Уже выполнено",
         limit_reached: "Лимит выполнений исчерпан",
         rejected: "Отклонено — можно отправить повторно",
@@ -368,7 +369,7 @@
       arrow.className = "task-item-arrow";
       arrow.textContent = ["pending", "completed", "limit_reached"].includes(status) ? "✓" : "›";
       card.append(icon, body, arrow);
-      const unavailable = ["pending", "completed", "limit_reached"].includes(status);
+      const unavailable = ["pending", "pending_other", "completed", "limit_reached"].includes(status);
       card.disabled = unavailable;
       if (unavailable) card.style.opacity = "0.62";
       else card.addEventListener("click", () => selectTask(task));
