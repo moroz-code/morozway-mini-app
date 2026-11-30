@@ -111,6 +111,8 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
         self.assertIn("lastData = null", source)
         self.assertIn("casesCache = []", source)
         self.assertIn('"withdrawHistoryList"', source)
+        self.assertIn('referralLink: "—"', source)
+        self.assertIn('"withdrawCustom"', source)
         self.assertIn('"morozwayReferralLeaderboard"', source)
         self.assertIn("MOROZWAY_CLEAR_VERIFIED_USER", source)
 
