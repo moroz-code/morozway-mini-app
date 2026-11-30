@@ -85,18 +85,32 @@ async def get_live_system_status(bot):
                 api_ok = response.status == 200 and payload.get("ok") is True
                 api_status = f"работает · HTTP {response.status}" if api_ok else f"ошибка · HTTP {response.status}"
     except Exception as exc:
+        payload = {}
         api_status = f"нет связи · {type(exc).__name__}"
 
     try:
         await bot.get_me()
-        telegram_status = "подключён"
-        webhook = await bot.get_webhook_info()
-        polling_status = "готов" if not webhook.url else "не готов · установлен webhook"
+        telegram_status = "подключён" if payload.get("telegram_api_ok") is not False else "ошибка проверки Telegram"
     except Exception as exc:
         telegram_status = f"ошибка · {type(exc).__name__}"
-        polling_status = "не проверен"
 
-    return api_status, telegram_status, polling_status
+    if payload.get("polling_active") is True and payload.get("polling_ready") is True:
+        polling_status = "активен"
+    elif payload.get("polling_ready") is False:
+        polling_status = "не готов · webhook или проверка недоступна"
+    else:
+        polling_status = "не активен или не проверен"
+
+    count = int(payload.get("required_chat_count") or 0)
+    if not payload.get("required_chats_configured"):
+        channels_status = "не настроены"
+    elif payload.get("required_chats_ok"):
+        channels_status = f"проверены · {count}"
+    else:
+        channels_status = f"нет прав администратора · {count}"
+
+    launch_status = "ГОТОВ" if payload.get("launch_ready") is True else "НЕ ГОТОВ"
+    return api_status, telegram_status, polling_status, channels_status, launch_status
 
 
 async def render_home_text():
@@ -182,7 +196,7 @@ async def cb_sys(query: CallbackQuery, *, answer: bool = True):
         await query.answer("Нет доступа", show_alert=True)
         return
     maint = await get_app_setting("maintenance") or "0"
-    api_status, telegram_status, polling_status = await get_live_system_status(query.bot)
+    api_status, telegram_status, polling_status, channels_status, launch_status = await get_live_system_status(query.bot)
     toggle_text = "🟢 Выключить техработы" if maint == "1" else "🔴 Включить техработы"
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text=toggle_text, callback_data="adm:toggle_maint")],
@@ -193,7 +207,9 @@ async def cb_sys(query: CallbackQuery, *, answer: bool = True):
         f"• Техработы: <b>{'ВКЛ' if maint == '1' else 'ВЫКЛ'}</b>\n"
         f"• API Mini App: <b>{api_status}</b>\n"
         f"• Telegram Bot API: <b>{telegram_status}</b>\n"
-        f"• Получение обновлений: <b>{polling_status}</b>"
+        f"• Получение обновлений: <b>{polling_status}</b>\n"
+        f"• Обязательные каналы: <b>{channels_status}</b>\n"
+        f"• Готовность к запуску: <b>{launch_status}</b>"
     )
     try:
         await query.message.edit_text(text, reply_markup=kb, parse_mode="HTML")
