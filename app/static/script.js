@@ -350,7 +350,7 @@ function openReferrals() {
       <div class="ref-reward-hero">
         <div class="ref-reward-label">за друга после активации аккаунта</div>
         <div class="ref-reward-value">+<span id="refRewardNum">2</span> <span class="star">★</span></div>
-        <div class="ref-link-box" id="referralLink">https://t.me/morozwayapp?start=refdemo</div>
+        <div class="ref-link-box" id="referralLink">Ссылка загружается…</div>
       </div>
 
       <div class="ref-mini-stats">
@@ -376,8 +376,8 @@ function openReferrals() {
       </div>
 
       <div class="ref-actions">
-        <button type="button" class="btn-primary" id="copyRefLink">Скопировать</button>
-        <button type="button" class="btn-ghost" id="shareRefLink">Поделиться</button>
+        <button type="button" class="btn-primary" id="copyRefLink" disabled>Скопировать</button>
+        <button type="button" class="btn-ghost" id="shareRefLink" disabled>Поделиться</button>
       </div>
     `;
     document.querySelector(".app").appendChild(screen);
@@ -447,34 +447,7 @@ function openTasks() {
         <div class="screen-balance-pill"><span id="tasksTopBalance">0</span> ★</div>
       </div>
 
-      <div class="tasks-list">
-        <button type="button" class="task-item" onclick="openTaskCategory('comments')">
-          <span class="task-item-icon">💬</span>
-          <span class="task-item-body">
-            <b>Рассылка комментариев</b>
-            <small>1 шт.</small>
-          </span>
-          <span class="task-item-arrow">›</span>
-        </button>
-        <button type="button" class="task-item" onclick="openTaskCategory('subs')">
-          <span class="task-item-icon">📣</span>
-          <span class="task-item-body">
-            <b>Подписки</b>
-            <small>10 шт.</small>
-          </span>
-          <span class="task-item-arrow">›</span>
-        </button>
-        <button type="button" class="task-item" onclick="openTaskCategory('boosts')">
-          <span class="task-item-icon">🚀</span>
-          <span class="task-item-body">
-            <b>Бусты на канал</b>
-            <small>1 шт.</small>
-          </span>
-          <span class="task-item-arrow">›</span>
-        </button>
-      </div>
-
-      <div id="morozwayTaskList"></div>
+      <div id="morozwayTaskList" class="tasks-list"></div>
     `;
     document.querySelector(".app").appendChild(screen);
   }
@@ -504,16 +477,15 @@ function openTaskCategory(category) {
   }
 }
 
-window.commentTaskConfig = {
-  title: "Рассылка комментариев",
-  reward: 2,
-  requiredScreenshots: 10,
-  description: "Выполни задание по инструкции и приложи скриншоты для проверки.",
-  commentText: "Здесь будет текст комментария, который задаёт администратор.",
-  imageUrl: ""
-};
+window.commentTaskConfig = null;
 
 function openCommentTasks() {
+  const config = window.commentTaskConfig;
+  if (!config || !Number.isSafeInteger(Number(config.taskId)) || Number(config.taskId) <= 0) {
+    const notice = document.getElementById("notice");
+    if (notice) notice.textContent = "Сначала выбери активное задание из списка.";
+    return;
+  }
   let screen = document.getElementById("commentTaskScreen");
 
   if (!screen) {
