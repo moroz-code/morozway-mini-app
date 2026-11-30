@@ -64,7 +64,7 @@ from bot.extended_db import (
 dp.include_router(admin_router)
 dp.include_router(tasks_admin_router)
 
-MINI_APP_URL = "https://moroz-code.github.io/morozway-mini-app/"
+MINI_APP_URL = "https://moroz-code.github.io/morozway-mini-app/app/"
 
 async def join_channel_ready():
     link = await get_app_setting("join_link")
