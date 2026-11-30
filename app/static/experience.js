@@ -60,12 +60,14 @@
   wrapOpen("openReferrals", "referralScreen");
   wrapOpen("openWithdraw", "withdrawScreen");
   wrapOpen("openCommentTasks", "commentTaskScreen");
+  wrapOpen("openDirectTask", "directTaskScreen");
   wrapClose("closeCase");
   wrapClose("closeTasks");
   wrapClose("closeProfile");
   wrapClose("closeReferrals");
   wrapClose("closeWithdraw");
   wrapClose("closeCommentTasks");
+  wrapClose("closeDirectTask");
 
   // Theme picker — matches screenshot bottom sheet + Mono
   const root = document.documentElement;
