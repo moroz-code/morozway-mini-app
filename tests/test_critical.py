@@ -105,6 +105,15 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
             for node in ast.walk(helper)
         ))
 
+    def test_frontend_resets_private_state_when_telegram_account_changes(self):
+        source = (ROOT / "app" / "static" / "api.js").read_text(encoding="utf-8")
+        self.assertIn("window.MOROZWAY_RESET_ACCOUNT_STATE = resetAccountState", source)
+        self.assertIn("lastData = null", source)
+        self.assertIn("casesCache = []", source)
+        self.assertIn('"withdrawHistoryList"', source)
+        self.assertIn('"morozwayReferralLeaderboard"', source)
+        self.assertIn("MOROZWAY_CLEAR_VERIFIED_USER", source)
+
     def test_mini_app_url_points_to_published_app_directory(self):
         source = (ROOT / "bot" / "main.py").read_text(encoding="utf-8")
         module = ast.parse(source)
