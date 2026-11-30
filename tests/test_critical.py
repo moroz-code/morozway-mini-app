@@ -515,6 +515,29 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await extended_db.get_pending_task_submission(450))
         self.assertFalse(await extended_db.clear_pending_task_submission(450))
 
+    async def test_screenshot_submission_rejects_direct_task_types(self):
+        task_id = await extended_db.create_task(
+            "Подписка", "Подпишись", "", 3, 0,
+            task_type="subscribe", target_chat_id=-100123, target_url="https://t.me/example"
+        )
+        with self.assertRaisesRegex(ValueError, "does not accept screenshot"):
+            await extended_db.create_submission(
+                703, task_id, screenshots=[("proof.jpg", b"\\xff\\xd8\\xff\\xe0proof")]
+            )
+
+    async def test_direct_task_cannot_complete_while_photo_session_is_pending(self):
+        await database.register_user(704, "direct", "Direct")
+        await database.activate_user(704)
+        task_id = await extended_db.create_task(
+            "Открыть бота", "Открой", "", 3, 0, task_type="open_bot"
+        )
+        self.assertTrue(await extended_db.create_pending_task_submission(
+            704, 999, "Фото", 1, 1
+        ))
+        result = await extended_db.complete_direct_task(704, task_id, "open_bot")
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error"], "pending_submission")
+
     async def test_other_tasks_are_locked_while_user_has_pending_review(self):
         first_task = await extended_db.create_task("Первое", "", "", 2, 1)
         second_task = await extended_db.create_task("Второе", "", "", 2, 1)
