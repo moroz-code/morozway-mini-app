@@ -161,6 +161,12 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
             for node in ast.walk(helper)
         ))
 
+    def test_profile_and_referral_links_share_the_same_validation(self):
+        api_source = (ROOT / "app" / "static" / "api.js").read_text(encoding="utf-8")
+        self.assertIn('profileReferralLink.textContent = referralUrlValid ? referralUrl', api_source)
+        self.assertIn('referralLink.textContent = referralUrlValid ? referralUrl', api_source)
+        self.assertNotIn('referralLink.textContent = data.referral_link', api_source)
+
     def test_frontend_has_no_demo_referral_or_placeholder_task_flow(self):
         script = (ROOT / "app" / "static" / "script.js").read_text(encoding="utf-8")
         api = (ROOT / "app" / "static" / "api.js").read_text(encoding="utf-8")
