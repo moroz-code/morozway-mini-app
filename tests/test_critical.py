@@ -81,6 +81,28 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result["admin_configured"])
         self.assertTrue(result["maintenance_off"])
 
+    async def test_subscription_checks_normalize_enum_membership_statuses(self):
+        class Status(str, Enum):
+            MEMBER = "member"
+            LEFT = "left"
+
+        bot_instance = SimpleNamespace(
+            get_chat_member=AsyncMock(side_effect=[
+                SimpleNamespace(status=Status.MEMBER),
+                SimpleNamespace(status=Status.LEFT),
+            ])
+        )
+        with (
+            patch("bot.subscriptions.get_required_chats", new=AsyncMock(return_value=[
+                (-1001, "Joined", "https://t.me/joined", "channel"),
+                (-1002, "Left", "https://t.me/left", "channel"),
+            ])),
+            patch("bot.subscriptions.revoke_referral_reward", new=AsyncMock()) as revoke,
+        ):
+            missing = await __import__("bot.subscriptions", fromlist=["check_user_subscriptions"]).check_user_subscriptions(bot_instance, 123)
+        self.assertEqual(missing, [("Left", "https://t.me/left")])
+        revoke.assert_awaited_once()
+
     async def test_authenticated_api_rejects_user_missing_required_subscription(self):
         bot_instance = object()
         request = SimpleNamespace(
