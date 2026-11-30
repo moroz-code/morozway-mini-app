@@ -28,7 +28,9 @@ from bot.subscriptions import (
     add_required_chat,
     remove_required_chat,
     set_chat_active,
-    check_user_subscriptions
+    check_user_subscriptions,
+    is_chat_member,
+    chat_member_status_value,
 )
 
 logging.basicConfig(level=logging.INFO)
@@ -850,7 +852,7 @@ async def preflight_cmd(message: Message):
         for chat_id, title, _link, _chat_type in chats:
             try:
                 member = await bot.get_chat_member(chat_id, bot_info.id)
-                status = str(getattr(member, "status", "")).lower()
+                status = chat_member_status_value(member)
                 bot_is_admin = status in ("administrator", "creator")
                 checks.append((
                     f"Канал: {title}",
