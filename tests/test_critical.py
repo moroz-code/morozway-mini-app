@@ -638,6 +638,16 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
         stats = await database.get_user_stats(601)
         self.assertEqual(stats["balance"], 60)
 
+    async def test_withdrawal_rejects_invalid_telegram_recipient(self):
+        await self._create_funded_user(603)
+        invalid = await database.create_withdrawal_request(
+            603, 20, "stars", "not a Telegram account", min_amount=10
+        )
+        self.assertFalse(invalid["ok"])
+        self.assertEqual(invalid["error"], "invalid_destination")
+        stats = await database.get_user_stats(603)
+        self.assertEqual(stats["balance"], 100)
+
     async def test_withdrawal_rejects_below_minimum_and_insufficient_balance(self):
         await self._create_funded_user(602)
 
