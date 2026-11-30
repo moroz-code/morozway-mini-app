@@ -414,7 +414,9 @@ async def submit_start(request):
         str(payload.get("comment", ""))[:1500],
     )
     if not created:
-        raise web.HTTPConflict(text="Finish or cancel your previous photo submission first")
+        raise web.HTTPConflict(
+            text="Задание недоступно: уже есть активная отправка или лимит выполнений исчерпан."
+        )
     try:
         await bot.send_message(
             user_id,
