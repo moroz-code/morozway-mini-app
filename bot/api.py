@@ -398,6 +398,12 @@ async def submit_start(request):
         raise web.HTTPBadRequest(text="Task not found or inactive")
     if str(task[7] or "proof") != "proof":
         raise web.HTTPBadRequest(text="This task does not use screenshot submission")
+    user_tasks = await get_tasks_for_user(user_id, active_only=True)
+    task_state = next((item for item in user_tasks if int(item["id"]) == task_id), None)
+    if not task_state:
+        raise web.HTTPNotFound(text="Task not found")
+    if task_state["user_status"] not in ("available", "rejected"):
+        raise web.HTTPConflict(text="Это задание сейчас недоступно. Обнови список заданий.")
     if await has_pending_submission(user_id):
         raise web.HTTPConflict(
             text="У тебя уже есть заявка на проверке. Дождись решения администратора."
