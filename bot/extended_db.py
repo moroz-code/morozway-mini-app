@@ -609,6 +609,106 @@ async def get_task(task_id):
         return await cur.fetchone()
 
 
+async def complete_direct_task(user_id: int, task_id: int, expected_type: str) -> dict:
+    """Однократно завершает auto-verified subscribe/open_bot task and awards Stars."""
+    now = datetime.now(timezone.utc).isoformat()
+    user_id = int(user_id)
+    task_id = int(task_id)
+    expected_type = str(expected_type or "").strip().lower()
+
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("PRAGMA foreign_keys = ON")
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            task = await (
+                await db.execute(
+                    """SELECT title, reward, is_active, COALESCE(max_completions, 0),
+                              COALESCE(per_user_limit, 1), COALESCE(task_type, 'proof')
+                       FROM tasks WHERE id=?""",
+                    (task_id,),
+                )
+            ).fetchone()
+            if not task or not bool(task[2]):
+                await db.rollback()
+                return {"ok": False, "error": "task_unavailable"}
+            title, reward, _active, max_completions, per_user_limit, task_type = task
+            if str(task_type) != expected_type or expected_type not in ("subscribe", "open_bot"):
+                await db.rollback()
+                return {"ok": False, "error": "wrong_task_type"}
+
+            user = await (
+                await db.execute(
+                    "SELECT is_activated, COALESCE(is_blocked, 0), COALESCE(is_frozen, 0), balance FROM users WHERE telegram_id=?",
+                    (user_id,),
+                )
+            ).fetchone()
+            if not user:
+                await db.rollback()
+                return {"ok": False, "error": "user_not_found"}
+            if not bool(user[0]) or bool(user[1]) or bool(user[2]):
+                await db.rollback()
+                return {"ok": False, "error": "account_unavailable"}
+
+            existing = await (
+                await db.execute(
+                    "SELECT id FROM task_completions WHERE task_id=? AND telegram_id=?",
+                    (task_id, user_id),
+                )
+            ).fetchone()
+            if existing:
+                await db.commit()
+                return {"ok": True, "duplicate": True, "task_id": task_id, "reward": 0, "balance": int(user[3])}
+
+            user_used = await (
+                await db.execute(
+                    """SELECT
+                         (SELECT COUNT(*) FROM task_completions WHERE task_id=? AND telegram_id=?) +
+                         (SELECT COUNT(*) FROM task_submissions WHERE task_id=? AND telegram_id=? AND status IN ('pending','approved'))""",
+                    (task_id, user_id, task_id, user_id),
+                )
+            ).fetchone()
+            if int(per_user_limit or 0) > 0 and int(user_used[0] or 0) >= int(per_user_limit):
+                await db.rollback()
+                return {"ok": False, "error": "user_limit_reached"}
+
+            global_used = await (
+                await db.execute(
+                    """SELECT
+                         (SELECT COUNT(*) FROM task_completions WHERE task_id=?) +
+                         (SELECT COUNT(*) FROM task_submissions WHERE task_id=? AND status IN ('pending','approved'))""",
+                    (task_id, task_id),
+                )
+            ).fetchone()
+            if int(max_completions or 0) > 0 and int(global_used[0] or 0) >= int(max_completions):
+                await db.rollback()
+                return {"ok": False, "error": "limit_reached"}
+
+            await db.execute(
+                "INSERT INTO task_completions (task_id, telegram_id, completed_at) VALUES (?, ?, ?)",
+                (task_id, user_id, now),
+            )
+            reward_amount = max(0, min(1000, int(reward or 0)))
+            if reward_amount > 0:
+                await db.execute(
+                    """INSERT INTO transactions
+                       (telegram_id, amount, operation, description, operation_key, created_at)
+                       VALUES (?, ?, 'task', ?, ?, ?)""",
+                    (user_id, reward_amount, f"Награда за задание: {title}", f"task_direct:{task_id}:{user_id}", now),
+                )
+                await db.execute(
+                    "UPDATE users SET balance=balance+? WHERE telegram_id=?",
+                    (reward_amount, user_id),
+                )
+            balance_row = await (
+                await db.execute("SELECT balance FROM users WHERE telegram_id=?", (user_id,))
+            ).fetchone()
+            await db.commit()
+            return {"ok": True, "duplicate": False, "task_id": task_id, "reward": reward_amount, "balance": int(balance_row[0])}
+        except Exception:
+            await db.rollback()
+            raise
+
+
 async def update_task(
     task_id, title, description, comment_text, reward, required_screenshots,
     task_type="proof", target_chat_id=None, target_url=None,
