@@ -924,6 +924,7 @@ async def create_withdrawal_request(
     method: str,
     destination: str,
     min_amount: int = 10,
+    request_id: str | None = None,
 ) -> dict:
     amount_int = int(amount)
     if amount_int < max(1, int(min_amount)):
@@ -947,7 +948,10 @@ async def create_withdrawal_request(
                 "message": "Укажите Telegram username, ссылку t.me или числовой Telegram ID",
             }
 
-    req_token = secrets.token_hex(8)
+    request_id_clean = str(request_id or "").strip()
+    if request_id_clean and not re.fullmatch(r"[A-Za-z0-9_-]{16,80}", request_id_clean):
+        return {"ok": False, "error": "invalid_request_id", "message": "Некорректный идентификатор заявки"}
+    req_token = request_id_clean or secrets.token_hex(16)
     op_key = f"withdrawal_hold:{telegram_id}:{req_token}"
     now_iso = datetime.now(timezone.utc).isoformat()
 
@@ -965,6 +969,40 @@ async def create_withdrawal_request(
                 return {"ok": False, "error": "user_not_found", "message": "Пользователь не найден"}
 
             bal = int(urow[0])
+            existing = await (
+                await db.execute(
+                    """SELECT id, amount, method, destination, status, created_at
+                       FROM withdrawals
+                       WHERE telegram_id=? AND operation_key=?""",
+                    (telegram_id, op_key),
+                )
+            ).fetchone()
+            if existing:
+                same_payload = (
+                    int(existing[1]) == amount_int
+                    and str(existing[2]) == method_clean
+                    and str(existing[3]) == dest_clean
+                )
+                if not same_payload:
+                    await db.rollback()
+                    return {
+                        "ok": False,
+                        "error": "idempotency_conflict",
+                        "message": "Этот идентификатор уже использован для другой заявки",
+                    }
+                await db.commit()
+                return {
+                    "ok": True,
+                    "withdrawal_id": int(existing[0]),
+                    "status": str(existing[4]),
+                    "amount": int(existing[1]),
+                    "method": str(existing[2]),
+                    "destination": str(existing[3]),
+                    "balance": bal,
+                    "created_at": str(existing[5]),
+                    "duplicate": True,
+                }
+
             if bal < amount_int:
                 await db.rollback()
                 return {"ok": False, "error": "insufficient_balance", "message": "Недостаточно средств"}
@@ -1007,6 +1045,7 @@ async def create_withdrawal_request(
                 "destination": dest_clean,
                 "balance": new_bal,
                 "created_at": now_iso,
+                "duplicate": False,
             }
         except Exception:
             await db.rollback()
