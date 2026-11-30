@@ -29,7 +29,8 @@ os.environ.setdefault("ADMIN_ID", "1")
 
 import bot.database as database
 import bot.extended_db as extended_db
-import bot.api as api\nfrom bot.subscriptions import chat_member_status_value, is_chat_member
+import bot.api as api
+from bot.subscriptions import chat_member_status_value, is_chat_member
 
 database.DB_PATH = str(TEST_DB)
 extended_db.DB_PATH = str(TEST_DB)
@@ -37,6 +38,18 @@ extended_db.SUBMISSIONS_DIR = TEST_DB.parent / "morozway_test_submissions"
 
 
 class TestCritical(unittest.IsolatedAsyncioTestCase):
+    def test_aiogram_string_enum_chat_member_status_is_normalized(self):
+        class Status(str, Enum):
+            MEMBER = "member"
+            LEFT = "left"
+            ADMINISTRATOR = "administrator"
+
+        self.assertEqual(chat_member_status_value(Status.MEMBER), "member")
+        self.assertEqual(chat_member_status_value(SimpleNamespace(status=Status.ADMINISTRATOR)), "administrator")
+        self.assertTrue(is_chat_member(SimpleNamespace(status=Status.MEMBER)))
+        self.assertTrue(is_chat_member(SimpleNamespace(status=Status.ADMINISTRATOR)))
+        self.assertFalse(is_chat_member(SimpleNamespace(status=Status.LEFT)))
+
     async def test_basic_api_auth_rejects_frozen_user_before_captcha(self):
         request = SimpleNamespace(
             headers={"X-Telegram-Init-Data": "signed-test-data"},
