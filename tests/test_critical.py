@@ -159,6 +159,15 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
             for node in ast.walk(helper)
         ))
 
+    def test_referral_actions_require_a_valid_server_telegram_link(self):
+        script = (ROOT / "app" / "static" / "script.js").read_text(encoding="utf-8")
+        api = (ROOT / "app" / "static" / "api.js").read_text(encoding="utf-8")
+        self.assertIn('id="copyRefLink" disabled', script)
+        self.assertIn('id="shareRefLink" disabled', script)
+        self.assertIn('["t.me", "telegram.me"].includes(parsedReferralUrl.hostname)', api)
+        self.assertIn('button.disabled = !referralUrlValid', api)
+        self.assertIn('Ссылка временно недоступна', api)
+
     def test_frontend_resets_private_state_when_telegram_account_changes(self):
         source = (ROOT / "app" / "static" / "api.js").read_text(encoding="utf-8")
         self.assertIn("window.MOROZWAY_RESET_ACCOUNT_STATE = resetAccountState", source)
