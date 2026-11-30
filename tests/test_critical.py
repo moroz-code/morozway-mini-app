@@ -654,8 +654,11 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
         task_id = await extended_db.create_task(
             "Открыть бота", "Открой", "", 3, 0, task_type="open_bot"
         )
+        proof_task_id = await extended_db.create_task(
+            "Фотоотчёт", "Отправь фото", "", 1, 1, task_type="proof"
+        )
         self.assertTrue(await extended_db.create_pending_task_submission(
-            704, 999, "Фото", 1, 1
+            704, proof_task_id, "Фотоотчёт", 1, 1
         ))
         result = await extended_db.complete_direct_task(704, task_id, "open_bot")
         self.assertFalse(result["ok"])
