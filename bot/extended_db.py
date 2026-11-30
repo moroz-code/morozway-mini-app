@@ -269,13 +269,16 @@ async def create_submission(user_id, task_id=None, comment_text=None, screenshot
         task_title = None
         if task_id is not None:
             cur = await db.execute(
-                "SELECT title, reward, is_active FROM tasks WHERE id=?",
+                "SELECT title, reward, is_active, COALESCE(task_type, 'proof') FROM tasks WHERE id=?",
                 (task_id,)
             )
             task = await cur.fetchone()
             if not task or not task[2]:
                 await db.rollback()
                 return None
+            if str(task[3] or "proof") != "proof":
+                await db.rollback()
+                raise ValueError("This task does not accept screenshot submissions")
             task_title, task_reward = task[0], task[1]
 
         if task_id is not None:
@@ -297,10 +300,13 @@ async def create_submission(user_id, task_id=None, comment_text=None, screenshot
             if per_u_lim > 0:
                 ucur = await db.execute(
                     """
-                    SELECT COUNT(*) FROM task_submissions
-                    WHERE telegram_id=? AND task_id=? AND status IN ('pending', 'approved')
+                    SELECT
+                        (SELECT COUNT(*) FROM task_submissions
+                         WHERE telegram_id=? AND task_id=? AND status IN ('pending', 'approved')) +
+                        (SELECT COUNT(*) FROM task_completions
+                         WHERE telegram_id=? AND task_id=?)
                     """,
-                    (user_id, task_id),
+                    (user_id, task_id, user_id, task_id),
                 )
                 ucnt = int((await ucur.fetchone())[0])
                 if ucnt >= per_u_lim:
@@ -309,10 +315,12 @@ async def create_submission(user_id, task_id=None, comment_text=None, screenshot
             if max_comp > 0:
                 gcur = await db.execute(
                     """
-                    SELECT COUNT(*) FROM task_submissions
-                    WHERE task_id=? AND status IN ('pending', 'approved')
+                    SELECT
+                        (SELECT COUNT(*) FROM task_submissions
+                         WHERE task_id=? AND status IN ('pending', 'approved')) +
+                        (SELECT COUNT(*) FROM task_completions WHERE task_id=?)
                     """,
-                    (task_id,),
+                    (task_id, task_id),
                 )
                 gcnt = int((await gcur.fetchone())[0])
                 if gcnt >= max_comp:
@@ -648,6 +656,22 @@ async def complete_direct_task(user_id: int, task_id: int, expected_type: str) -
             if not bool(user[0]) or bool(user[1]) or bool(user[2]):
                 await db.rollback()
                 return {"ok": False, "error": "account_unavailable"}
+
+            pending_review = await (
+                await db.execute(
+                    "SELECT 1 FROM task_submissions WHERE telegram_id=? AND status='pending' LIMIT 1",
+                    (user_id,),
+                )
+            ).fetchone()
+            pending_photo = await (
+                await db.execute(
+                    "SELECT 1 FROM pending_task_submissions WHERE telegram_id=? LIMIT 1",
+                    (user_id,),
+                )
+            ).fetchone()
+            if pending_review or pending_photo:
+                await db.rollback()
+                return {"ok": False, "error": "pending_submission"}
 
             existing = await (
                 await db.execute(
