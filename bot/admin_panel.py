@@ -77,21 +77,24 @@ def reject_reasons_kb(sid: int):
 async def get_live_system_status(bot):
     """Return live API, Telegram and polling status for the admin screen."""
     port = int(os.getenv("API_PORT", "8080"))
+    payload = {}
     try:
         timeout = aiohttp.ClientTimeout(total=3)
         async with aiohttp.ClientSession(timeout=timeout) as session:
             async with session.get(f"http://127.0.0.1:{port}/api/health") as response:
                 payload = await response.json(content_type=None)
                 api_ok = response.status == 200 and payload.get("ok") is True
-                api_ready = api_ok and payload.get("ready") is True
+                api_ready = api_ok and payload.get("launch_ready") is True
                 if api_ready:
                     api_status = f"готов к запуску · HTTP {response.status}"
                 elif api_ok:
                     blockers = []
-                    if not payload.get("required_chat_count"):
+                    if not payload.get("required_chats_configured"):
                         blockers.append("не настроены обязательные каналы")
                     elif not payload.get("required_chats_ok"):
                         blockers.append("боту нужны права администратора в каналах")
+                    if not payload.get("polling_active"):
+                        blockers.append("polling не активен")
                     if not payload.get("admin_configured"):
                         blockers.append("не задан ADMIN_ID")
                     if not payload.get("maintenance_off"):
@@ -104,14 +107,27 @@ async def get_live_system_status(bot):
 
     try:
         await bot.get_me()
-        telegram_status = "подключён"
-        webhook = await bot.get_webhook_info()
-        polling_status = "webhook отсутствует" if not webhook.url else "установлен webhook"
+        telegram_status = "подключён" if payload.get("telegram_api_ok") is not False else "ошибка проверки Telegram"
     except Exception as exc:
         telegram_status = f"ошибка · {type(exc).__name__}"
-        polling_status = "не проверен"
 
-    return api_status, telegram_status, polling_status
+    if payload.get("polling_active") is True and payload.get("polling_ready") is True:
+        polling_status = "активен"
+    elif payload.get("polling_ready") is False:
+        polling_status = "не готов · webhook или проверка недоступна"
+    else:
+        polling_status = "не активен или не проверен"
+
+    count = int(payload.get("required_chat_count") or 0)
+    if not payload.get("required_chats_configured"):
+        channels_status = "не настроены"
+    elif payload.get("required_chats_ok"):
+        channels_status = f"проверены · {count}"
+    else:
+        channels_status = f"нет прав администратора · {count}"
+
+    launch_status = "ГОТОВ" if payload.get("launch_ready") is True else "НЕ ГОТОВ"
+    return api_status, telegram_status, polling_status, channels_status, launch_status
 
 
 async def render_home_text():
@@ -197,7 +213,7 @@ async def cb_sys(query: CallbackQuery, *, answer: bool = True):
         await query.answer("Нет доступа", show_alert=True)
         return
     maint = await get_app_setting("maintenance") or "0"
-    api_status, telegram_status, polling_status = await get_live_system_status(query.bot)
+    api_status, telegram_status, polling_status, channels_status, launch_status = await get_live_system_status(query.bot)
     toggle_text = "🟢 Выключить техработы" if maint == "1" else "🔴 Включить техработы"
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text=toggle_text, callback_data="adm:toggle_maint")],
@@ -208,7 +224,9 @@ async def cb_sys(query: CallbackQuery, *, answer: bool = True):
         f"• Техработы: <b>{'ВКЛ' if maint == '1' else 'ВЫКЛ'}</b>\n"
         f"• API Mini App: <b>{api_status}</b>\n"
         f"• Telegram Bot API: <b>{telegram_status}</b>\n"
-        f"• Webhook Telegram: <b>{polling_status}</b>"
+        f"• Получение обновлений: <b>{polling_status}</b>\n"
+        f"• Обязательные каналы: <b>{channels_status}</b>\n"
+        f"• Готовность к запуску: <b>{launch_status}</b>"
     )
     try:
         await query.message.edit_text(text, reply_markup=kb, parse_mode="HTML")
