@@ -440,6 +440,56 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status, 409)
         self.assertEqual((await database.get_user_stats(854))["balance"], 0)
 
+    async def test_pending_photo_sessions_reserve_global_task_slots_atomically(self):
+        await database.register_user(861, "photo_first", "Photo First")
+        await database.register_user(862, "photo_second", "Photo Second")
+        await database.activate_user(861)
+        await database.activate_user(862)
+        task_id = await extended_db.create_task(
+            "Proof reservation", "Send one photo", "", 4, 1,
+            task_type="proof",
+        )
+        async with aiosqlite.connect(TEST_DB) as db:
+            await db.execute("UPDATE tasks SET max_completions=1 WHERE id=?", (task_id,))
+            await db.commit()
+
+        first = await extended_db.create_pending_task_submission(
+            861, task_id, "ignored", 0, 1
+        )
+        second = await extended_db.create_pending_task_submission(
+            862, task_id, "ignored", 0, 1
+        )
+        self.assertTrue(first)
+        self.assertFalse(second)
+
+        second_tasks = await extended_db.get_tasks_for_user(862)
+        second_task = next(item for item in second_tasks if item["id"] == task_id)
+        self.assertEqual(second_task["user_status"], "limit_reached")
+
+        first_session = await extended_db.get_pending_task_submission(861)
+        sid = await extended_db.create_submission(
+            861, task_id, screenshots=[("proof.jpg", b"first-proof")],
+            allow_pending_photo_session=True,
+        )
+        self.assertIsNotNone(sid)
+        self.assertIsNotNone(first_session)
+        await extended_db.clear_pending_task_submission(861)
+
+    async def test_legacy_submission_cannot_bypass_pending_photo_session(self):
+        await database.register_user(863, "photo_locked", "Photo Locked")
+        await database.activate_user(863)
+        task_id = await extended_db.create_task(
+            "Proof lock", "Send one photo", "", 4, 1,
+            task_type="proof",
+        )
+        self.assertTrue(await extended_db.create_pending_task_submission(
+            863, task_id, "ignored", 0, 1
+        ))
+        with self.assertRaisesRegex(ValueError, "active photo submission session"):
+            await extended_db.create_submission(
+                863, task_id, screenshots=[("proof.jpg", b"legacy-proof")]
+            )
+
     async def test_direct_task_global_limit_is_atomic(self):
         await database.register_user(851, "first", "First")
         await database.register_user(852, "second", "Second")
