@@ -11,6 +11,7 @@ import os
 import sys
 import tempfile
 import unittest
+from enum import Enum
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 from types import SimpleNamespace
@@ -28,7 +29,7 @@ os.environ.setdefault("ADMIN_ID", "1")
 
 import bot.database as database
 import bot.extended_db as extended_db
-import bot.api as api
+import bot.api as api\nfrom bot.subscriptions import chat_member_status_value, is_chat_member
 
 database.DB_PATH = str(TEST_DB)
 extended_db.DB_PATH = str(TEST_DB)
