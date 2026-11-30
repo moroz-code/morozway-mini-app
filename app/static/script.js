@@ -1,5 +1,4 @@
 let balance = 0;
-let caseHistory = [];
 
 function showSection(section) {
   if (section === "Задания") {
@@ -148,14 +147,6 @@ function closeCase() {
   if (s) s.style.display = "none";
 }
 
-function spinCase() {
-  const resultNotice = document.getElementById("caseResult");
-  if (resultNotice) {
-    resultNotice.textContent = "Раздел временно отключён.";
-  }
-  return;
-}
-
 /* ========== BALANCE HELPERS ========== */
 function updateBalance() {
   document.querySelectorAll(".amount").forEach(el => {
@@ -163,59 +154,18 @@ function updateBalance() {
   });
   const topBalance = document.querySelector(".topbar-amount");
   if (topBalance) topBalance.textContent = balance;
-  const caseBalance = document.getElementById("caseBalance");
-  if (caseBalance) caseBalance.textContent = balance + " ★";
-  const casePill = document.getElementById("caseBalancePill");
-  if (casePill) casePill.textContent = balance;
   const wTop = document.getElementById("withdrawTopBalance");
   if (wTop) wTop.textContent = balance;
   const wBal = document.getElementById("withdrawBalance");
   if (wBal) wBal.innerHTML = balance + ' <span class="star">★</span>';
 }
 
-function renderCaseHistory() {
-  const history = document.getElementById("caseHistory");
-  if (!history) return;
-  history.replaceChildren();
-  if (!Array.isArray(caseHistory) || caseHistory.length === 0) {
-    const empty = document.createElement("p");
-    empty.style.cssText = "color:var(--text-muted);font-size:13px";
-    empty.textContent = "Пока пусто";
-    history.appendChild(empty);
-    return;
-  }
-  caseHistory.forEach(item => {
-    const entry = document.createElement("div");
-    entry.className = "history-item";
-    const prize = document.createElement("b");
-    prize.textContent = String(item?.prize ?? "");
-    const date = document.createElement("small");
-    date.textContent = String(item?.date ?? "");
-    entry.append(prize, date);
-    history.appendChild(entry);
-  });
-}
-
-function saveGameData() {
-  // Персональные баланс и история берутся только с сервера после Telegram-авторизации.
-}
-
-function loadGameData() {
-  balance = 0;
-  caseHistory = [];
-  updateBalance();
-  renderCaseHistory();
-}
-
 function resetAccountState() {
   balance = 0;
-  caseHistory = [];
   updateBalance();
-  renderCaseHistory();
 }
 
 window.MOROZWAY_RESET_ACCOUNT_STATE = resetAccountState;
-loadGameData();
 
 /* ========== PROFILE ========== */
 function openProfile() {

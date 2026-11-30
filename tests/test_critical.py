@@ -179,6 +179,10 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
         self.assertIn('Ссылка временно недоступна', api)
         self.assertIn('button.disabled = !referralUrlValid', api)
         self.assertIn('Раздел не запущен', script)
+        self.assertNotIn('buildRouletteStrip', api)
+        self.assertNotIn('renderRouletteItems', api)
+        self.assertNotIn('spinCase', api)
+        self.assertNotIn('caseHistory', script)
         self.assertIn('id="morozwayTaskList"', script)
 
     def test_frontend_resets_private_state_when_telegram_account_changes(self):
