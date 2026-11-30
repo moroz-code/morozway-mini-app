@@ -112,6 +112,8 @@ def parse_task(text):
         if "target_chat_id" not in fields or "target_url" not in fields:
             raise ValueError("Для subscribe обязательны ID чата и ссылка.")
         target_chat_id = int(fields["target_chat_id"])
+        if target_chat_id >= 0:
+            raise ValueError("ID чата канала должен быть отрицательным, например -100...")
         target_url = fields["target_url"].strip()
         from urllib.parse import urlparse
         parsed = urlparse(target_url)
