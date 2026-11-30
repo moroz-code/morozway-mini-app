@@ -292,11 +292,13 @@ async def get_user_stats(telegram_id):
                 (SELECT COUNT(*) FROM users AS invitees
                  WHERE invitees.referred_by = users_main.telegram_id
                  AND invitees.is_activated = 1
+                 AND COALESCE(invitees.is_blocked, 0) = 0
                  AND NOT EXISTS (
                      SELECT 1 FROM transactions AS reversals
                      WHERE reversals.operation_key =
                            'referral_reversal:' || invitees.telegram_id
-                 ))
+                 )),
+                created_at
             FROM users AS users_main
             WHERE telegram_id = ?
         """, (telegram_id,))
@@ -314,11 +316,19 @@ async def get_user_stats(telegram_id):
 
         earned = (await cursor.fetchone())[0]
 
+        try:
+            created = datetime.fromisoformat(str(row[3]).replace("Z", "+00:00")).date()
+            today = datetime.now(timezone.utc).date()
+            days_in_bot = max(1, (today - created).days + 1)
+        except (TypeError, ValueError, IndexError):
+            days_in_bot = 1
+
         return {
             "balance": row[0],
             "referral_code": row[1],
             "referral_count": row[2],
-            "referral_earned": earned
+            "referral_earned": earned,
+            "days_in_bot": days_in_bot,
         }
 
 
