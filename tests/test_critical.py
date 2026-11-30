@@ -6,6 +6,7 @@
 - сохранение скриншотов/хэшей, однократная проверка заявки, причина отклонения и уведомления
 """
 import ast
+import aiosqlite
 import os
 import sys
 import tempfile
@@ -350,6 +351,28 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await extended_db.clear_pending_task_submission(450))
         self.assertIsNone(await extended_db.get_pending_task_submission(450))
         self.assertFalse(await extended_db.clear_pending_task_submission(450))
+
+    async def test_global_task_limit_reserves_slots_for_pending_submissions(self):
+        task_id = await extended_db.create_task(
+            "Ограниченное задание", "Описание", "Инструкция", 2, 1
+        )
+        async with aiosqlite.connect(TEST_DB) as db:
+            await db.execute(
+                "UPDATE tasks SET max_completions=1 WHERE id=?",
+                (task_id,),
+            )
+            await db.commit()
+
+        first = await extended_db.create_submission(501, task_id, screenshots=[])
+        self.assertIsNotNone(first)
+
+        with self.assertRaisesRegex(ValueError, "Global task limit reached"):
+            await extended_db.create_submission(502, task_id, screenshots=[])
+
+        second_user_tasks = await extended_db.get_tasks_for_user(502)
+        limited = next(task for task in second_user_tasks if task["id"] == task_id)
+        self.assertEqual(limited["user_status"], "limit_reached")
+        self.assertEqual(limited["approved_count"], 0)
 
     async def test_submission_files_review_and_notify_once(self):
         await database.register_user(500, "tasker", "Tasker")
