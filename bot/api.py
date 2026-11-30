@@ -45,6 +45,7 @@ from bot.extended_db import (
     get_task,
     has_pending_submission,
 )
+from bot.hardening import rate_limit_middleware, activity_score
 from bot.subscriptions import check_user_subscriptions, get_required_chats, chat_member_status_value, is_chat_member
 
 logger = logging.getLogger(__name__)
@@ -247,7 +248,7 @@ async def me(request):
             "photo_url": user.get("photo_url", ""),
         },
         "stats": stats,
-            "level": compute_user_level(int(stats.get("balance", 0))),
+            "level": compute_user_level(await activity_score(int(user["id"]))),
         "referral_link": f"https://t.me/{bot_info.username}?start=ref_{stats['referral_code']}",
         "referral_reward": referral_reward,
         "tasks": task_list,
@@ -696,7 +697,7 @@ async def referral_leaderboard_handler(request):
 async def start_api(bot):
     await init_extra_db()
     app = web.Application(
-        middlewares=[cors_middleware],
+        middlewares=[cors_middleware, rate_limit_middleware],
         client_max_size=50 * 1024 * 1024,
     )
     app["bot"] = bot
