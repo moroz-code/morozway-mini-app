@@ -191,7 +191,10 @@ async def task_actions(query: CallbackQuery):
     await query.answer()
 
 
-@tasks_admin_router.message(F.text)
+@tasks_admin_router.message(
+    F.text,
+    lambda message: bool(message.from_user and message.from_user.id in waiting),
+)
 async def receive_task_data(message: Message):
     if not is_admin(message.from_user):
         return
