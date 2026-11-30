@@ -40,7 +40,7 @@ from bot.extended_db import (
     get_tasks,
     get_task,
 )
-from bot.subscriptions import check_user_subscriptions
+from bot.subscriptions import check_user_subscriptions, get_required_chats
 
 logger = logging.getLogger(__name__)
 
@@ -117,7 +117,59 @@ async def authenticated_user(request):
 
 
 async def health(request):
-    return web.json_response({"ok": True, "service": "morozway-api"})
+    payload = {"ok": True, "service": "morozway-api"}
+    payload.update(request.app.get("startup_preflight", {}))
+    return web.json_response(payload)
+
+
+async def startup_preflight(bot) -> dict:
+    """Безопасная сводка доступности Telegram и обязательных каналов для health-check."""
+    result = {
+        "telegram_api_ok": False,
+        "polling_ready": False,
+        "required_chats_ok": False,
+        "required_chat_count": 0,
+        "admin_configured": bool(ADMIN_ID),
+        "maintenance_off": False,
+    }
+    try:
+        bot_info = await bot.get_me()
+        result["telegram_api_ok"] = True
+    except Exception:
+        logger.exception("Telegram startup preflight: get_me failed")
+        return result
+
+    try:
+        webhook = await bot.get_webhook_info()
+        result["polling_ready"] = not bool(webhook.url)
+    except Exception:
+        logger.exception("Telegram startup preflight: get_webhook_info failed")
+
+    try:
+        chats = await get_required_chats()
+        result["required_chat_count"] = len(chats)
+        all_admin = True
+        for chat_id, _title, _link, _chat_type in chats:
+            try:
+                member = await bot.get_chat_member(chat_id, bot_info.id)
+                status = str(getattr(member, "status", "")).lower()
+                if status not in ("administrator", "creator"):
+                    all_admin = False
+            except Exception:
+                logger.exception(
+                    "Telegram startup preflight: required chat permission check failed"
+                )
+                all_admin = False
+        result["required_chats_ok"] = all_admin
+    except Exception:
+        logger.exception("Telegram startup preflight: required chats could not be loaded")
+
+    try:
+        result["maintenance_off"] = (await get_app_setting("maintenance") or "0") != "1"
+    except Exception:
+        logger.exception("Telegram startup preflight: maintenance setting unavailable")
+
+    return result
 
 
 async def me(request):
@@ -520,6 +572,7 @@ async def start_api(bot):
         client_max_size=50 * 1024 * 1024,
     )
     app["bot"] = bot
+    app["startup_preflight"] = await startup_preflight(bot)
     app.router.add_get("/api/health", health)
     app.router.add_get("/api/me", me)
     app.router.add_get("/api/leaderboard", leaderboard_handler)
