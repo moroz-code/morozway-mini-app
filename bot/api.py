@@ -523,6 +523,7 @@ async def withdrawals_handler(request):
 
     bot = request.app.get("bot")
     admin_chat_id = ADMIN_ID or int(os.getenv("ADMIN_ID", "0") or "0")
+    admin_notified = False
     if bot and admin_chat_id:
         uname = f"@{user.get('username')}" if user.get("username") else "—"
         fname = user.get("first_name") or "—"
@@ -546,9 +547,11 @@ async def withdrawals_handler(request):
                     ),
                 ]]),
             )
+            admin_notified = True
         except Exception:
             logger.exception("Не удалось отправить уведомление о выводе админу %s", admin_chat_id)
 
+    res["admin_notified"] = admin_notified
     return web.json_response(res, status=201)
 
 
