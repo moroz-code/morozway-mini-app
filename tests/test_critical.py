@@ -36,6 +36,19 @@ extended_db.SUBMISSIONS_DIR = TEST_DB.parent / "morozway_test_submissions"
 
 
 class TestCritical(unittest.IsolatedAsyncioTestCase):
+    async def test_basic_api_auth_rejects_frozen_user_before_captcha(self):
+        request = SimpleNamespace(
+            headers={"X-Telegram-Init-Data": "signed-test-data"},
+            app={},
+        )
+        with (
+            patch("bot.api.verify_init_data", return_value={"id": 321}),
+            patch("bot.api.is_user_blocked", new=AsyncMock(return_value=False)),
+            patch("bot.api.is_user_frozen", new=AsyncMock(return_value=True)),
+        ):
+            with self.assertRaises(web.HTTPForbidden):
+                await api._auth_basic_user(request)
+
     async def test_authenticated_api_rejects_user_missing_required_subscription(self):
         bot_instance = object()
         request = SimpleNamespace(
