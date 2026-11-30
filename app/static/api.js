@@ -87,6 +87,10 @@
       if (typeof updateBalance === "function") updateBalance();
     }
 
+    ["copyRefLink", "shareRefLink"].forEach(id => {
+      const button = document.getElementById(id);
+      if (button) button.disabled = true;
+    });
     const defaults = {
       profileName: "Пользователь",
       profileId: "Telegram ID: —",
@@ -214,6 +218,21 @@
     const homeReferralReward = document.getElementById("homeReferralReward");
     if (homeReferralReward) homeReferralReward.textContent = "+" + referralReward;
     const referralLink = document.getElementById("referralLink");
+    const referralUrl = String(data.referral_link || "").trim();
+    let referralUrlValid = false;
+    try {
+      const parsedReferralUrl = new URL(referralUrl);
+      referralUrlValid = parsedReferralUrl.protocol === "https:" &&
+        ["t.me", "telegram.me"].includes(parsedReferralUrl.hostname) &&
+        /^\/[^\s]+$/.test(parsedReferralUrl.pathname);
+    } catch {}
+    if (referralLink) {
+      referralLink.textContent = referralUrlValid ? referralUrl : "Ссылка временно недоступна";
+    }
+    ["copyRefLink", "shareRefLink"].forEach(id => {
+      const button = document.getElementById(id);
+      if (button) button.disabled = !referralUrlValid;
+    });
 
     if (homeFriends) homeFriends.textContent = friendsCount;
     if (profileFriends) profileFriends.textContent = friendsCount;
