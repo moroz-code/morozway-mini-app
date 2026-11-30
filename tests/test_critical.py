@@ -852,9 +852,6 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(stats["balance"], 100)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
     async def test_open_bot_deep_link_completes_only_after_all_gates(self):
         await database.register_user(855, "openbot", "Open Bot")
         await database.activate_user(855)
@@ -903,3 +900,6 @@ if __name__ == "__main__":
             await main.start(message, command)
         self.assertEqual((await database.get_user_stats(856))["balance"], 0)
         message.answer.assert_not_awaited()
+
+if __name__ == "__main__":
+    unittest.main()
