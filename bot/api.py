@@ -110,6 +110,8 @@ async def authenticated_user(request):
         raise web.HTTPForbidden(text="User is blocked")
     if not await get_user_active(user_id):
         raise web.HTTPForbidden(text="User is not activated")
+    if not await get_required_chats():
+        raise web.HTTPServiceUnavailable(text="Required subscriptions are not configured")
     missing = await check_user_subscriptions(request.app["bot"], user_id)
     if missing:
         raise web.HTTPForbidden(text="Required subscriptions are missing")
@@ -119,8 +121,16 @@ async def authenticated_user(request):
 
 
 async def health(request):
-    payload = {"ok": True, "service": "morozway-api"}
-    payload.update(request.app.get("startup_preflight", {}))
+    # Recompute readiness so adding/removing a required channel is reflected
+    # immediately without requiring a bot process restart.
+    preflight = await startup_preflight(request.app["bot"])
+    request.app["startup_preflight"] = preflight
+    payload = {
+        "ok": True,
+        "ready": bool(preflight.get("ready")),
+        "service": "morozway-api",
+    }
+    payload.update(preflight)
     return web.json_response(payload)
 
 
@@ -133,6 +143,7 @@ async def startup_preflight(bot) -> dict:
         "required_chat_count": 0,
         "admin_configured": bool(ADMIN_ID),
         "maintenance_off": False,
+        "ready": False,
     }
     try:
         bot_info = await bot.get_me()
@@ -150,7 +161,9 @@ async def startup_preflight(bot) -> dict:
     try:
         chats = await get_required_chats()
         result["required_chat_count"] = len(chats)
-        all_admin = True
+        # An empty list previously passed because all([]) is true. The
+        # product requires at least one owner-selected subscription channel.
+        all_admin = bool(chats)
         for chat_id, _title, _link, _chat_type in chats:
             try:
                 member = await bot.get_chat_member(chat_id, bot_info.id)
@@ -171,6 +184,16 @@ async def startup_preflight(bot) -> dict:
     except Exception:
         logger.exception("Telegram startup preflight: maintenance setting unavailable")
 
+    result["ready"] = all(
+        result[key]
+        for key in (
+            "telegram_api_ok",
+            "polling_ready",
+            "required_chats_ok",
+            "admin_configured",
+            "maintenance_off",
+        )
+    )
     return result
 
 
@@ -450,6 +473,15 @@ async def captcha_new(request):
     user = await _auth_basic_user(request)
     user_id = int(user["id"])
     bot = request.app["bot"]
+    if not await get_required_chats():
+        return web.json_response(
+            {
+                "ok": False,
+                "error": "required_subscriptions_not_configured",
+                "message": "Владелец ещё не настроил обязательные каналы.",
+            },
+            status=503,
+        )
     missing = await check_user_subscriptions(bot, user_id)
     if missing:
         return web.json_response(
@@ -469,6 +501,15 @@ async def captcha_new(request):
 async def captcha_verify(request):
     user = await _auth_basic_user(request)
     user_id = int(user["id"])
+    if not await get_required_chats():
+        return web.json_response(
+            {
+                "ok": False,
+                "error": "required_subscriptions_not_configured",
+                "message": "Владелец ещё не настроил обязательные каналы.",
+            },
+            status=503,
+        )
     missing = await check_user_subscriptions(request.app["bot"], user_id)
     if missing:
         return web.json_response(

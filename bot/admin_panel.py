@@ -83,7 +83,22 @@ async def get_live_system_status(bot):
             async with session.get(f"http://127.0.0.1:{port}/api/health") as response:
                 payload = await response.json(content_type=None)
                 api_ok = response.status == 200 and payload.get("ok") is True
-                api_status = f"работает · HTTP {response.status}" if api_ok else f"ошибка · HTTP {response.status}"
+                api_ready = api_ok and payload.get("ready") is True
+                if api_ready:
+                    api_status = f"готов к запуску · HTTP {response.status}"
+                elif api_ok:
+                    blockers = []
+                    if not payload.get("required_chat_count"):
+                        blockers.append("не настроены обязательные каналы")
+                    elif not payload.get("required_chats_ok"):
+                        blockers.append("боту нужны права администратора в каналах")
+                    if not payload.get("admin_configured"):
+                        blockers.append("не задан ADMIN_ID")
+                    if not payload.get("maintenance_off"):
+                        blockers.append("включены техработы")
+                    api_status = "работает, но не готов · " + (", ".join(blockers) or "проверь конфигурацию")
+                else:
+                    api_status = f"ошибка · HTTP {response.status}"
     except Exception as exc:
         api_status = f"нет связи · {type(exc).__name__}"
 
@@ -91,7 +106,7 @@ async def get_live_system_status(bot):
         await bot.get_me()
         telegram_status = "подключён"
         webhook = await bot.get_webhook_info()
-        polling_status = "готов" if not webhook.url else "не готов · установлен webhook"
+        polling_status = "webhook отсутствует" if not webhook.url else "установлен webhook"
     except Exception as exc:
         telegram_status = f"ошибка · {type(exc).__name__}"
         polling_status = "не проверен"
@@ -193,7 +208,7 @@ async def cb_sys(query: CallbackQuery, *, answer: bool = True):
         f"• Техработы: <b>{'ВКЛ' if maint == '1' else 'ВЫКЛ'}</b>\n"
         f"• API Mini App: <b>{api_status}</b>\n"
         f"• Telegram Bot API: <b>{telegram_status}</b>\n"
-        f"• Получение обновлений: <b>{polling_status}</b>"
+        f"• Webhook Telegram: <b>{polling_status}</b>"
     )
     try:
         await query.message.edit_text(text, reply_markup=kb, parse_mode="HTML")
