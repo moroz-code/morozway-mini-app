@@ -288,6 +288,8 @@ async def submit(request):
     task = await get_task(task_id)
     if not task or not task[6]:
         raise web.HTTPBadRequest(text="Task not found or inactive")
+    if str(task[7] or "proof") != "proof":
+        raise web.HTTPBadRequest(text="This task does not use screenshot submission")
 
     task_title = task[1]
     task_reward = int(task[4])
@@ -394,6 +396,8 @@ async def submit_start(request):
     task = await get_task(task_id)
     if not task or not task[6]:
         raise web.HTTPBadRequest(text="Task not found or inactive")
+    if str(task[7] or "proof") != "proof":
+        raise web.HTTPBadRequest(text="This task does not use screenshot submission")
     if await has_pending_submission(user_id):
         raise web.HTTPConflict(
             text="У тебя уже есть заявка на проверке. Дождись решения администратора."
