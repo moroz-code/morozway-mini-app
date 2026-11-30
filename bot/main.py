@@ -58,6 +58,7 @@ from bot.admin_panel import admin_router
 from bot.tasks_admin import tasks_admin_router
 from bot.api import start_api, ALLOWED_ORIGINS
 from bot.extended_db import (
+    complete_direct_task,
     create_submission, mark_submission_failed,
     get_pending_task_submission, add_pending_task_submission_photo,
     clear_pending_task_submission,
@@ -162,9 +163,24 @@ async def start(message: Message, command: CommandObject):
         referral_code
     )
 
+    # Opening the bot from a task deep link completes only an active open_bot task.
+    # Required-channel membership and account state are rechecked server-side.
+    task_result = None
+    if command.args and command.args.startswith("task_"):
+        try:
+            task_id = int(command.args[5:])
+        except (TypeError, ValueError):
+            task_id = 0
+        if task_id > 0 and not await is_user_frozen(user.id):
+            missing_required = await check_user_subscriptions(bot, user.id)
+            if not missing_required:
+                task_result = await complete_direct_task(user.id, task_id, "open_bot")
+
     # CAPTCHA is completed inside the Mini App. The API activates the user
     # only after the challenge has been solved and subscriptions are confirmed.
     await show_access(message.chat.id, user.id)
+    if task_result and task_result.get("ok") and not task_result.get("duplicate"):
+        await message.answer(f"✅ Задание выполнено. Начислено: +{task_result['reward']} ⭐")
 
 
 @dp.callback_query(lambda query: query.data == "check_subscriptions")
