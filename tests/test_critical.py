@@ -84,6 +84,23 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["required_chat_count"], 1)
         self.assertTrue(result["admin_configured"])
         self.assertTrue(result["maintenance_off"])
+        self.assertTrue(result["ready"])
+
+    async def test_startup_preflight_rejects_empty_required_subscription_list(self):
+        bot_instance = SimpleNamespace(
+            get_me=AsyncMock(return_value=SimpleNamespace(id=777)),
+            get_webhook_info=AsyncMock(return_value=SimpleNamespace(url="")),
+            get_chat_member=AsyncMock(),
+        )
+        with (
+            patch("bot.api.get_required_chats", new=AsyncMock(return_value=[])),
+            patch("bot.api.get_app_setting", new=AsyncMock(return_value="0")),
+        ):
+            result = await api.startup_preflight(bot_instance)
+        self.assertEqual(result["required_chat_count"], 0)
+        self.assertFalse(result["required_chats_ok"])
+        self.assertFalse(result["ready"])
+        bot_instance.get_chat_member.assert_not_awaited()
 
     async def test_subscription_checks_normalize_enum_membership_statuses(self):
         class Status(str, Enum):
@@ -123,6 +140,34 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(web.HTTPForbidden):
                 await api.authenticated_user(request)
         check_subs.assert_awaited_once_with(bot_instance, 123)
+
+    async def test_authenticated_api_fails_closed_when_no_required_channels_exist(self):
+        request = SimpleNamespace(
+            headers={"X-Telegram-Init-Data": "signed-test-data"},
+            app={"bot": object()},
+        )
+        with (
+            patch("bot.api.verify_init_data", return_value={"id": 321}),
+            patch("bot.api.is_user_blocked", new=AsyncMock(return_value=False)),
+            patch("bot.api.get_user_active", new=AsyncMock(return_value=True)),
+            patch("bot.api.get_required_chats", new=AsyncMock(return_value=[])),
+            patch("bot.api.check_user_subscriptions", new=AsyncMock()) as check_subs,
+        ):
+            with self.assertRaises(web.HTTPServiceUnavailable):
+                await api.authenticated_user(request)
+        check_subs.assert_not_awaited()
+
+    async def test_captcha_new_fails_closed_when_channels_are_not_configured(self):
+        request = SimpleNamespace(headers={}, app={"bot": object()})
+        with (
+            patch("bot.api._auth_basic_user", new=AsyncMock(return_value={"id": 322})),
+            patch("bot.api.get_required_chats", new=AsyncMock(return_value=[])),
+            patch("bot.api.check_user_subscriptions", new=AsyncMock()) as check_subs,
+        ):
+            response = await api.captcha_new(request)
+        self.assertEqual(response.status, 503)
+        self.assertEqual(response.text, '{"ok": false, "error": "required_subscriptions_not_configured", "message": "Владелец ещё не настроил обязательные каналы."}')
+        check_subs.assert_not_awaited()
 
     def test_admin_text_handlers_are_scoped_to_pending_admin_actions(self):
         for relative_path, function_name, state_name in (
@@ -969,14 +1014,14 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
             patch("bot.admin_panel.is_admin_id", return_value=True),
             patch("bot.admin_panel.get_app_setting", new=AsyncMock(return_value="0")),
             patch("bot.admin_panel.get_live_system_status", new=AsyncMock(
-                return_value=("работает · HTTP 200", "подключён", "готов")
+                return_value=("работает · HTTP 200", "подключён", "webhook отсутствует")
             )),
         ):
             await admin_panel.cb_sys(query)
         rendered = query.message.edit_text.await_args.args[0]
         self.assertIn("API Mini App: <b>работает · HTTP 200</b>", rendered)
         self.assertIn("Telegram Bot API: <b>подключён</b>", rendered)
-        self.assertIn("Получение обновлений: <b>готов</b>", rendered)
+        self.assertIn("Webhook Telegram: <b>webhook отсутствует</b>", rendered)
         self.assertNotIn("API Mini App: <b>активен</b>", rendered)
 
     async def test_admin_callback_handlers_answer_callback_only_once(self):
