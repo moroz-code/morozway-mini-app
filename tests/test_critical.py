@@ -31,6 +31,7 @@ os.environ.setdefault("ADMIN_ID", "1")
 import bot.database as database
 import bot.extended_db as extended_db
 import bot.api as api
+import bot.admin_panel as admin_panel
 import bot.main as main
 from bot.tasks_admin import parse_task
 from bot.subscriptions import chat_member_status_value, is_chat_member
@@ -900,6 +901,27 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
             await main.start(message, command)
         self.assertEqual((await database.get_user_stats(856))["balance"], 0)
         message.answer.assert_not_awaited()
+    async def test_admin_system_panel_uses_live_service_status(self):
+        query = SimpleNamespace(
+            from_user=SimpleNamespace(id=1),
+            bot=SimpleNamespace(),
+            message=SimpleNamespace(edit_text=AsyncMock()),
+            answer=AsyncMock(),
+        )
+        with (
+            patch("bot.admin_panel.is_admin_id", return_value=True),
+            patch("bot.admin_panel.get_app_setting", new=AsyncMock(return_value="0")),
+            patch("bot.admin_panel.get_live_system_status", new=AsyncMock(
+                return_value=("работает · HTTP 200", "подключён", "готов")
+            )),
+        ):
+            await admin_panel.cb_sys(query)
+        rendered = query.message.edit_text.await_args.args[0]
+        self.assertIn("API Mini App: <b>работает · HTTP 200</b>", rendered)
+        self.assertIn("Telegram Bot API: <b>подключён</b>", rendered)
+        self.assertIn("Получение обновлений: <b>готов</b>", rendered)
+        self.assertNotIn("API Mini App: <b>активен</b>", rendered)
+
 
 if __name__ == "__main__":
     unittest.main()
