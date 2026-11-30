@@ -134,6 +134,7 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
             patch("bot.api.verify_init_data", return_value={"id": 123}),
             patch("bot.api.is_user_blocked", new=AsyncMock(return_value=False)),
             patch("bot.api.get_user_active", new=AsyncMock(return_value=True)),
+            patch("bot.api.get_required_chats", new=AsyncMock(return_value=[(-100123, "Required", "https://t.me/example", "channel")])),
             patch("bot.api.check_user_subscriptions", new=AsyncMock(return_value=[("Required", "https://t.me/example")] )) as check_subs,
             patch("bot.api.get_app_setting", new=AsyncMock(return_value="0")),
         ):
