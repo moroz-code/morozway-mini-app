@@ -22,6 +22,7 @@ from bot.database import (
     is_user_blocked, is_user_frozen, block_user, unblock_user, get_user_brief,
     revoke_referral_reward, get_referral_tree, list_fraud_reports
 )
+from bot.runtime import set_polling_active, is_polling_active
 from bot.subscriptions import (
     get_required_chats,
     get_all_required_chats,
@@ -101,6 +102,14 @@ async def show_access(chat_id: int, user_id: int):
         )
         return
 
+    if not await get_required_chats():
+        await bot.send_message(
+            chat_id,
+            "⚠️ MOROZWAY ещё настраивается: администратор не добавил обязательные каналы. "
+            "Доступ откроется после завершения настройки.",
+        )
+        return
+
     missing = await check_user_subscriptions(bot, user_id)
 
     if missing:
@@ -177,6 +186,7 @@ async def start(message: Message, command: CommandObject):
             and maintenance != "1"
             and not await is_user_frozen(user.id)
             and await join_channel_ready()
+            and bool(await get_required_chats())
         ):
             missing_required = await check_user_subscriptions(bot, user.id)
             if not missing_required:
@@ -200,6 +210,13 @@ async def check_subscriptions_callback(query: CallbackQuery):
     if not await join_channel_ready():
         await query.answer(
             "Канал ещё не зарегистрирован. Подай заявку и дождись её обработки.",
+            show_alert=True
+        )
+        return
+
+    if not await get_required_chats():
+        await query.answer(
+            "Обязательные каналы ещё не настроены администратором.",
             show_alert=True
         )
         return
@@ -748,8 +765,10 @@ async def main():
     api_runner = await start_api(bot)
     print("Free Stars запущен!")
     try:
+        set_polling_active(True)
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:
+        set_polling_active(False)
         await api_runner.cleanup()
 
 
@@ -875,7 +894,11 @@ async def preflight_cmd(message: Message):
 
     chats = await get_required_chats()
     if not chats:
-        checks.append(("Обязательные подписки", True, "не настроены"))
+        checks.append((
+            "Обязательные подписки",
+            False,
+            "не настроены — добавь хотя бы один канал через /addchannel",
+        ))
     elif bot_info:
         for chat_id, title, _link, _chat_type in chats:
             try:
@@ -889,6 +912,12 @@ async def preflight_cmd(message: Message):
                 ))
             except Exception as exc:
                 checks.append((f"Канал: {title}", False, f"не удалось проверить: {type(exc).__name__}"))
+
+    checks.append((
+        "Получение обновлений",
+        is_polling_active(),
+        "polling запущен" if is_polling_active() else "polling не запущен",
+    ))
 
     maintenance = await get_app_setting("maintenance") or "0"
     checks.append((
@@ -908,6 +937,12 @@ async def preflight_cmd(message: Message):
     except Exception as exc:
         checks.append(("Локальный API", False, type(exc).__name__))
 
+    ready_before_summary = all(ok for _name, ok, _detail in checks)
+    checks.append((
+        "Готовность к запуску",
+        ready_before_summary,
+        "все критичные проверки пройдены" if ready_before_summary else "запуск заблокирован до исправления ошибок выше",
+    ))
     passed = sum(1 for _name, ok, _detail in checks if ok)
     failed = len(checks) - passed
     lines = [
