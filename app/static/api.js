@@ -71,6 +71,67 @@
     if (profileStars) profileStars.textContent = val;
   }
 
+  function resetAccountState() {
+    lastData = null;
+    minimumWithdrawAmount = 10;
+    selectedTaskId = null;
+    selectedTask = null;
+    casesCache = [];
+    selectedCaseId = null;
+    isSpinning = false;
+    window.MOROZWAY_VERIFIED_USER_ID = 0;
+    window.commentTaskConfig = null;
+
+    if (typeof balance !== "undefined") {
+      balance = 0;
+      if (typeof updateBalance === "function") updateBalance();
+    }
+
+    const defaults = {
+      profileName: "Пользователь",
+      profileId: "Telegram ID: —",
+      profileUsername: "Username не указан",
+      profileReferralLink: "—",
+      profileReferralEarned: "0 ★",
+      homeFriends: "0",
+      profileFriends: "0",
+      referralCount: "0",
+      referralEarned: "0 ⭐",
+      homeDays: "—",
+      profileDays: "—",
+      profileBalance: "0 ★",
+      profileStars: "0",
+      withdrawBalance: "0 ★",
+      withdrawTopBalance: "0",
+      withdrawStatus: ""
+    };
+    Object.entries(defaults).forEach(([id, value]) => {
+      const element = document.getElementById(id);
+      if (element) element.textContent = value;
+    });
+
+    [
+      "morozwayTaskList",
+      "morozwayLeaderboard",
+      "morozwayReferralLeaderboard",
+      "refTopList",
+      "withdrawHistoryList"
+    ].forEach(id => {
+      const element = document.getElementById(id);
+      if (element) element.replaceChildren();
+    });
+
+    const destination = document.getElementById("withdrawDestination");
+    if (destination) destination.value = "";
+    const avatar = document.querySelector("#profileScreen .profile-avatar");
+    if (avatar) avatar.textContent = "?";
+    if (typeof window.MOROZWAY_CLEAR_VERIFIED_USER === "function") {
+      window.MOROZWAY_CLEAR_VERIFIED_USER();
+    }
+  }
+
+  window.MOROZWAY_RESET_ACCOUNT_STATE = resetAccountState;
+
   function fillDefaultDestination() {
     const destInput = document.getElementById("withdrawDestination");
     if (!destInput) return;
