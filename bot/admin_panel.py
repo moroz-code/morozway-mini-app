@@ -189,10 +189,10 @@ async def cb_sys(query: CallbackQuery):
         [InlineKeyboardButton(text="⬅️ Назад", callback_data="adm:home")],
     ])
     text = (
-        "⚙️ <b>Состояние системы</b>\\n\\n"
-        f"• Техработы: <b>{'ВКЛ' if maint == '1' else 'ВЫКЛ'}</b>\\n"
-        f"• API Mini App: <b>{api_status}</b>\\n"
-        f"• Telegram Bot API: <b>{telegram_status}</b>\\n"
+        "⚙️ <b>Состояние системы</b>\n\n"
+        f"• Техработы: <b>{'ВКЛ' if maint == '1' else 'ВЫКЛ'}</b>\n"
+        f"• API Mini App: <b>{api_status}</b>\n"
+        f"• Telegram Bot API: <b>{telegram_status}</b>\n"
         f"• Получение обновлений: <b>{polling_status}</b>"
     )
     try:
