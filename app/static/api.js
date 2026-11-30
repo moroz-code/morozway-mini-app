@@ -93,6 +93,8 @@
       profileUsername: "Username не указан",
       profileReferralLink: "—",
       profileReferralEarned: "0 ★",
+      referralLink: "—",
+      homeReferralReward: "+0",
       homeFriends: "0",
       profileFriends: "0",
       referralCount: "0",
@@ -121,8 +123,15 @@
       if (element) element.replaceChildren();
     });
 
-    const destination = document.getElementById("withdrawDestination");
-    if (destination) destination.value = "";
+    ["withdrawDestination", "withdrawCustom"].forEach(id => {
+      const input = document.getElementById(id);
+      if (input) input.value = "";
+    });
+    document.querySelectorAll("#withdrawScreen .withdraw-amount").forEach(button => {
+      button.classList.remove("is-selected");
+    });
+    const submitButton = document.getElementById("withdrawSubmit");
+    if (submitButton) submitButton.disabled = false;
     const avatar = document.querySelector("#profileScreen .profile-avatar");
     if (avatar) avatar.textContent = "?";
     if (typeof window.MOROZWAY_CLEAR_VERIFIED_USER === "function") {
