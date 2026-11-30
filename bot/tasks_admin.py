@@ -60,7 +60,7 @@ def input_help():
         "Скриншотов: 10 (для proof)\n"
         "ID чата: -1001234567890 (для subscribe)\n"
         "Ссылка: https://t.me/channel (для subscribe)\n\n"
-        "proof — проверка фото администратором; subscribe — проверка подписки Telegram; open_bot — награда после запуска MOROZWAY по deep link.\n"
+        "proof — проверка фото администратором; subscribe — проверка подписки Telegram (бот должен быть администратором канала); open_bot — награда после запуска MOROZWAY по deep link.\n"
         "Награда: от 0 до 1000. Скриншотов: от 1 до 20."
     )
 
