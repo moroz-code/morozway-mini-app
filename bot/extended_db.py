@@ -838,6 +838,8 @@ async def get_tasks_for_user(user_id: int, active_only: bool = True) -> list[dic
 
         if latest and latest["status"] == "pending":
             user_status = "pending"
+        elif latest and latest["status"] == "completed":
+            user_status = "completed"
         elif has_pending_submission:
             user_status = "pending_other"
         elif per_u_lim > 0 and u_used >= per_u_lim:
