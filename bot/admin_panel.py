@@ -1,4 +1,5 @@
 import os
+import aiohttp
 from pathlib import Path
 from aiogram import Router, F
 from aiogram.filters import Command
@@ -71,6 +72,31 @@ def reject_reasons_kb(sid: int):
             InlineKeyboardButton(text="⬅️ Назад", callback_data="adm:subs"),
         ],
     ])
+
+
+async def get_live_system_status(bot):
+    """Return live API, Telegram and polling status for the admin screen."""
+    port = int(os.getenv("API_PORT", "8080"))
+    try:
+        timeout = aiohttp.ClientTimeout(total=3)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.get(f"http://127.0.0.1:{port}/api/health") as response:
+                payload = await response.json(content_type=None)
+                api_ok = response.status == 200 and payload.get("ok") is True
+                api_status = f"работает · HTTP {response.status}" if api_ok else f"ошибка · HTTP {response.status}"
+    except Exception as exc:
+        api_status = f"нет связи · {type(exc).__name__}"
+
+    try:
+        await bot.get_me()
+        telegram_status = "подключён"
+        webhook = await bot.get_webhook_info()
+        polling_status = "готов" if not webhook.url else "не готов · установлен webhook"
+    except Exception as exc:
+        telegram_status = f"ошибка · {type(exc).__name__}"
+        polling_status = "не проверен"
+
+    return api_status, telegram_status, polling_status
 
 
 async def render_home_text():
@@ -156,6 +182,7 @@ async def cb_sys(query: CallbackQuery):
         await query.answer("Нет доступа", show_alert=True)
         return
     maint = await get_app_setting("maintenance") or "0"
+    api_status, telegram_status, polling_status = await get_live_system_status(query.bot)
     toggle_text = "🟢 Выключить техработы" if maint == "1" else "🔴 Включить техработы"
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text=toggle_text, callback_data="adm:toggle_maint")],
@@ -164,7 +191,9 @@ async def cb_sys(query: CallbackQuery):
     text = (
         "⚙️ <b>Состояние системы</b>\n\n"
         f"• Техработы: <b>{'ВКЛ' if maint == '1' else 'ВЫКЛ'}</b>\n"
-        "• API Mini App: <b>активен</b>"
+        f"• API Mini App: <b>{api_status}</b>\n"
+        f"• Telegram Bot API: <b>{telegram_status}</b>\n"
+        f"• Получение обновлений: <b>{polling_status}</b>"
     )
     try:
         await query.message.edit_text(text, reply_markup=kb, parse_mode="HTML")
