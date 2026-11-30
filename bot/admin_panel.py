@@ -177,7 +177,7 @@ async def cb_stats(query: CallbackQuery):
 
 
 @admin_router.callback_query(F.data == "adm:sys")
-async def cb_sys(query: CallbackQuery):
+async def cb_sys(query: CallbackQuery, *, answer: bool = True):
     if not query.from_user or not is_admin_id(query.from_user.id):
         await query.answer("Нет доступа", show_alert=True)
         return
@@ -199,7 +199,8 @@ async def cb_sys(query: CallbackQuery):
         await query.message.edit_text(text, reply_markup=kb, parse_mode="HTML")
     except Exception:
         pass
-    await query.answer()
+    if answer:
+        await query.answer()
 
 
 @admin_router.callback_query(F.data == "adm:toggle_maint")
@@ -211,11 +212,11 @@ async def cb_toggle_maint(query: CallbackQuery):
     new_val = "0" if cur == "1" else "1"
     await set_app_setting("maintenance", new_val)
     await query.answer(f"Техработы: {'ВКЛ' if new_val == '1' else 'ВЫКЛ'}")
-    await cb_sys(query)
+    await cb_sys(query, answer=False)
 
 
 @admin_router.callback_query(F.data == "adm:chans")
-async def cb_chans(query: CallbackQuery):
+async def cb_chans(query: CallbackQuery, *, answer: bool = True):
     if not query.from_user or not is_admin_id(query.from_user.id):
         await query.answer("Нет доступа", show_alert=True)
         return
@@ -250,7 +251,8 @@ async def cb_chans(query: CallbackQuery):
         )
     except Exception:
         pass
-    await query.answer()
+    if answer:
+        await query.answer()
 
 
 @admin_router.callback_query(F.data.startswith("adm:ctog:"))
@@ -265,10 +267,12 @@ async def cb_ctog(query: CallbackQuery):
         return
     chats = await get_all_required_chats()
     cur = next((c for c in chats if c[0] == chat_id), None)
+    answered = False
     if cur:
         await set_chat_active(chat_id, not bool(cur[4]))
         await query.answer("Статус изменён")
-    await cb_chans(query)
+        answered = True
+    await cb_chans(query, answer=not answered)
 
 
 @admin_router.callback_query(F.data.startswith("adm:cdel:"))
@@ -283,7 +287,7 @@ async def cb_cdel(query: CallbackQuery):
         return
     await remove_required_chat(chat_id)
     await query.answer("Канал удалён")
-    await cb_chans(query)
+    await cb_chans(query, answer=False)
 
 
 @admin_router.callback_query(F.data == "adm:subs")

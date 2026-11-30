@@ -922,6 +922,46 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Получение обновлений: <b>готов</b>", rendered)
         self.assertNotIn("API Mini App: <b>активен</b>", rendered)
 
+    async def test_admin_callback_handlers_answer_callback_only_once(self):
+        query = SimpleNamespace(
+            from_user=SimpleNamespace(id=1),
+            data="adm:toggle_maint",
+            message=SimpleNamespace(edit_text=AsyncMock()),
+            answer=AsyncMock(),
+        )
+        with (
+            patch("bot.admin_panel.is_admin_id", return_value=True),
+            patch("bot.admin_panel.get_app_setting", new=AsyncMock(return_value="0")),
+            patch("bot.admin_panel.set_app_setting", new=AsyncMock()),
+            patch("bot.admin_panel.cb_sys", new=AsyncMock()) as render_system,
+        ):
+            await admin_panel.cb_toggle_maint(query)
+        query.answer.assert_awaited_once()
+        render_system.assert_awaited_once_with(query, answer=False)
+
+        query.data = "adm:ctog:-1001234567890"
+        query.answer.reset_mock()
+        with (
+            patch("bot.admin_panel.is_admin_id", return_value=True),
+            patch("bot.admin_panel.get_all_required_chats", new=AsyncMock(return_value=[(-1001234567890, "Channel", "https://t.me/channel", "channel", 1)])),
+            patch("bot.admin_panel.set_chat_active", new=AsyncMock()),
+            patch("bot.admin_panel.cb_chans", new=AsyncMock()) as render_channels,
+        ):
+            await admin_panel.cb_ctog(query)
+        query.answer.assert_awaited_once_with("Статус изменён")
+        render_channels.assert_awaited_once_with(query, answer=False)
+
+        query.data = "adm:cdel:-1001234567890"
+        query.answer.reset_mock()
+        with (
+            patch("bot.admin_panel.is_admin_id", return_value=True),
+            patch("bot.admin_panel.remove_required_chat", new=AsyncMock()),
+            patch("bot.admin_panel.cb_chans", new=AsyncMock()) as render_channels,
+        ):
+            await admin_panel.cb_cdel(query)
+        query.answer.assert_awaited_once_with("Канал удалён")
+        render_channels.assert_awaited_once_with(query, answer=False)
+
 
 if __name__ == "__main__":
     unittest.main()
