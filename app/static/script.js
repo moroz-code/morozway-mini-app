@@ -127,42 +127,15 @@ function openCase() {
     screen.innerHTML = `
       <div class="screen-header">
         <button class="case-back" onclick="closeCase()" aria-label="Назад">‹</button>
-        <h2 class="screen-title">Кейс</h2>
+        <h2 class="screen-title">Кейсы</h2>
         <div class="screen-balance-pill"><span id="caseBalancePill">0</span> ★</div>
       </div>
-
-      
-      <div class="case-balance" id="caseBalance">0 ★</div>
-      <p class="case-cost">Временно недоступно</p>
-
-      <div class="case-roulette">
-        <div class="case-pointer"></div>
-        <div class="case-track" id="caseTrack">
-          <div class="case-prize">🧸<small>Мишка</small></div>
-          <div class="case-prize">💐<small>Букет</small></div>
-          <div class="case-prize">🎂<small>Торт</small></div>
-          <div class="case-prize">💍<small>Кольцо</small></div>
-          <div class="case-prize">🚀<small>Ракета</small></div>
-          <div class="case-prize">⚪<small>Пусто</small></div>
-        </div>
+      <div class="screen-card" style="padding:20px;text-align:center;margin-top:18px">
+        <div style="font-size:30px;margin-bottom:10px">🎁</div>
+        <h3 style="margin:0 0 8px">Раздел не запущен</h3>
+        <p style="color:var(--text-muted);font-size:13px;margin:0">Здесь пока нет доступных функций. Баланс и Stars не затрагиваются.</p>
       </div>
-
-      <h3 style="font-size:15px;margin:0 0 12px;color:#fff">🎁 Призы</h3>
-      <div class="case-odds">
-        <div>🧸<b>Мишка</b></div>
-        <div>🚀<b>Ракета</b></div>
-        <div>💐<b>Букет</b></div>
-        <div>🎂<b>Торт</b></div>
-        <div>💍<b>Кольцо</b></div>
-        <div>⚪<b>Пусто</b></div>
-      </div>
-
-      <button class="case-spin" id="spinButton" onclick="spinCase()" disabled>Скоро</button>
-      <p id="caseResult" style="text-align:center;font-size:14px;color:var(--text-secondary);min-height:20px"></p>
-
-      <h3 style="font-size:15px;margin:18px 0 10px;color:#fff">📜 История</h3>
-      <div id="caseHistory" class="case-history"><p style="color:var(--text-muted);font-size:13px">Пока пусто</p></div>
-    `;
+    `
     document.querySelector(".app").appendChild(screen);
   }
 
@@ -350,7 +323,7 @@ function openReferrals() {
       <div class="ref-reward-hero">
         <div class="ref-reward-label">за друга после активации аккаунта</div>
         <div class="ref-reward-value">+<span id="refRewardNum">2</span> <span class="star">★</span></div>
-        <div class="ref-link-box" id="referralLink">https://t.me/morozwayapp?start=refdemo</div>
+        <div class="ref-link-box" id="referralLink">Ссылка загрузится после авторизации</div>
       </div>
 
       <div class="ref-mini-stats">
