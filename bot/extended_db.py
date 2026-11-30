@@ -60,6 +60,22 @@ async def init_extra_db():
             await db.execute("ALTER TABLE tasks ADD COLUMN max_completions INTEGER NOT NULL DEFAULT 0")
         if "per_user_limit" not in tcol_names:
             await db.execute("ALTER TABLE tasks ADD COLUMN per_user_limit INTEGER NOT NULL DEFAULT 1")
+        for name, definition in (
+            ("task_type", "TEXT NOT NULL DEFAULT 'proof'"),
+            ("target_chat_id", "INTEGER"),
+            ("target_url", "TEXT"),
+        ):
+            if name not in tcol_names:
+                await db.execute(f"ALTER TABLE tasks ADD COLUMN {name} {definition}")
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS task_completions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                task_id INTEGER NOT NULL,
+                telegram_id INTEGER NOT NULL,
+                completed_at TEXT NOT NULL,
+                UNIQUE(task_id, telegram_id)
+            )
+        """)
         await db.execute("""
             CREATE TABLE IF NOT EXISTS submission_files (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -550,17 +566,20 @@ async def get_dashboard():
         return {"users": users, "active": active, "pending": pending, "balance": balance}
 
 
-async def create_task(title, description, comment_text, reward, required_screenshots):
+async def create_task(
+    title, description, comment_text, reward, required_screenshots,
+    task_type="proof", target_chat_id=None, target_url=None,
+):
     now = datetime.now(timezone.utc).isoformat()
     async with aiosqlite.connect(DB_PATH) as db:
         cur = await db.execute("""
             INSERT INTO tasks
                 (title, description, comment_text, reward, required_screenshots,
-                 is_active, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, 1, ?, ?)
+                 is_active, created_at, updated_at, task_type, target_chat_id, target_url)
+            VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)
         """, (
             title, description, comment_text, reward,
-            required_screenshots, now, now
+            required_screenshots, now, now, task_type, target_chat_id, target_url
         ))
         await db.commit()
         return cur.lastrowid
@@ -570,7 +589,7 @@ async def get_tasks(active_only=False):
     async with aiosqlite.connect(DB_PATH) as db:
         sql = """
             SELECT id, title, description, comment_text, reward,
-                   required_screenshots, is_active
+                   required_screenshots, is_active, task_type, target_chat_id, target_url
             FROM tasks
         """
         if active_only:
@@ -584,23 +603,26 @@ async def get_task(task_id):
     async with aiosqlite.connect(DB_PATH) as db:
         cur = await db.execute("""
             SELECT id, title, description, comment_text, reward,
-                   required_screenshots, is_active
+                   required_screenshots, is_active, task_type, target_chat_id, target_url
             FROM tasks WHERE id=?
         """, (task_id,))
         return await cur.fetchone()
 
 
-async def update_task(task_id, title, description, comment_text, reward, required_screenshots):
+async def update_task(
+    task_id, title, description, comment_text, reward, required_screenshots,
+    task_type="proof", target_chat_id=None, target_url=None,
+):
     now = datetime.now(timezone.utc).isoformat()
     async with aiosqlite.connect(DB_PATH) as db:
         cur = await db.execute("""
             UPDATE tasks
             SET title=?, description=?, comment_text=?, reward=?,
-                required_screenshots=?, updated_at=?
+                required_screenshots=?, task_type=?, target_chat_id=?, target_url=?, updated_at=?
             WHERE id=?
         """, (
             title, description, comment_text, reward,
-            required_screenshots, now, task_id
+            required_screenshots, task_type, target_chat_id, target_url, now, task_id
         ))
         await db.commit()
         return cur.rowcount > 0
@@ -634,6 +656,7 @@ async def get_tasks_for_user(user_id: int, active_only: bool = True) -> list[dic
             + ("COALESCE(max_completions, 0)" if has_max else "0")
             + ", "
             + ("COALESCE(per_user_limit, 1)" if has_per else "1")
+            + ", COALESCE(task_type, 'proof'), target_chat_id, target_url"
         )
         sql = f"SELECT {sel_cols} FROM tasks"
         if active_only:
@@ -667,6 +690,17 @@ async def get_tasks_for_user(user_id: int, active_only: bool = True) -> list[dic
                 """,
             )
         ).fetchall()
+        user_direct_rows = await (
+            await db.execute(
+                "SELECT task_id FROM task_completions WHERE telegram_id = ?",
+                (user_id,),
+            )
+        ).fetchall()
+        direct_global_rows = await (
+            await db.execute(
+                "SELECT task_id, COUNT(*) FROM task_completions GROUP BY task_id"
+            )
+        ).fetchall()
 
     latest_by_task = {}
     user_used_by_task = {}
@@ -677,11 +711,20 @@ async def get_tasks_for_user(user_id: int, active_only: bool = True) -> list[dic
         if st in ("pending", "approved"):
             user_used_by_task[tid_int] = user_used_by_task.get(tid_int, 0) + 1
 
+    for (tid,) in user_direct_rows:
+        tid_int = int(tid)
+        user_used_by_task[tid_int] = user_used_by_task.get(tid_int, 0) + 1
+        latest_by_task[tid_int] = {"status": "completed", "rejection_reason": None, "submission_id": None}
+
     approved_global = {int(tid): int(approved or 0) for tid, approved, _pending in app_rows}
     reserved_global = {
         int(tid): int(approved or 0) + int(pending or 0)
         for tid, approved, pending in app_rows
     }
+    for tid, count in direct_global_rows:
+        tid_int = int(tid)
+        approved_global[tid_int] = approved_global.get(tid_int, 0) + int(count or 0)
+        reserved_global[tid_int] = reserved_global.get(tid_int, 0) + int(count or 0)
 
     result = []
     for r in rows:
@@ -719,6 +762,9 @@ async def get_tasks_for_user(user_id: int, active_only: bool = True) -> list[dic
             "approved_count": g_done,
             "user_status": user_status,
             "rejection_reason": latest["rejection_reason"] if latest else None,
+            "task_type": str(r[9] or "proof"),
+            "target_chat_id": r[10],
+            "target_url": r[11] or "",
         })
     return result
 
