@@ -204,7 +204,6 @@
     const profileUsername = document.getElementById("profileUsername");
     if (profileUsername) profileUsername.textContent = data.user.username ? "@" + data.user.username : "Username не указан";
     const profileReferralLink = document.getElementById("profileReferralLink");
-    if (profileReferralLink && data.referral_link) profileReferralLink.textContent = data.referral_link;
     const profileReferralEarned = document.getElementById("profileReferralEarned");
     if (profileReferralEarned) profileReferralEarned.textContent = (Number(data.stats?.referral_earned) || 0) + " ★";
 
@@ -238,7 +237,9 @@
     if (profileFriends) profileFriends.textContent = friendsCount;
     if (referralCount) referralCount.textContent = friendsCount;
     if (referralEarned) referralEarned.textContent = (data.stats?.referral_earned || 0) + " ⭐";
-    if (referralLink && data.referral_link) referralLink.textContent = data.referral_link;
+    if (profileReferralLink) {
+      profileReferralLink.textContent = referralUrlValid ? referralUrl : "Ссылка временно недоступна";
+    }
 
     if (data.stats?.days_in_bot !== undefined) {
       const days = Math.max(1, Number(data.stats.days_in_bot) || 1);
