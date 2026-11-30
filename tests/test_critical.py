@@ -52,6 +52,22 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
                 await api.authenticated_user(request)
         check_subs.assert_awaited_once_with(bot_instance, 123)
 
+    def test_admin_text_handlers_are_scoped_to_pending_admin_actions(self):
+        for relative_path, function_name, state_name in (
+            ("bot/admin_panel.py", "handle_custom_reject_reason", "pending_reject_custom"),
+            ("bot/tasks_admin.py", "receive_task_data", "waiting"),
+        ):
+            source = (ROOT / relative_path).read_text(encoding="utf-8")
+            module = ast.parse(source)
+            handler = next(
+                node for node in module.body
+                if isinstance(node, ast.AsyncFunctionDef) and node.name == function_name
+            )
+            decorator_source = "\n".join(ast.unparse(item) for item in handler.decorator_list)
+            self.assertIn(state_name, decorator_source)
+            self.assertIn("from_user", decorator_source)
+            self.assertIn("id", decorator_source)
+
     def test_main_admin_guard_is_defined_and_checks_telegram_user(self):
         source = (ROOT / "bot" / "main.py").read_text(encoding="utf-8")
         module = ast.parse(source)
