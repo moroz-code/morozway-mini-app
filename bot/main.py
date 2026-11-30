@@ -15,6 +15,7 @@ from aiogram.types import (
     InlineKeyboardMarkup, InlineKeyboardButton
 )
 
+from bot.runtime import set_polling_active, is_polling_active
 from bot.database import (
     set_user_frozen,
     init_db, register_user,
@@ -767,8 +768,10 @@ async def main():
     api_runner = await start_api(bot)
     print("Free Stars запущен!")
     try:
+        set_polling_active(True)
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:
+        set_polling_active(False)
         await api_runner.cleanup()
 
 
@@ -915,6 +918,12 @@ async def preflight_cmd(message: Message):
     else:
         checks.append(("Обязательные подписки", False, "не удалось проверить права бота"))
 
+    checks.append((
+        "Получение обновлений",
+        is_polling_active(),
+        "polling запущен" if is_polling_active() else "polling не запущен",
+    ))
+
     maintenance = await get_app_setting("maintenance") or "0"
     checks.append((
         "Режим техработ",
@@ -941,6 +950,12 @@ async def preflight_cmd(message: Message):
     except Exception as exc:
         checks.append(("Локальный API", False, type(exc).__name__))
 
+    ready_before_summary = all(ok for _name, ok, _detail in checks)
+    checks.append((
+        "Готовность к запуску",
+        ready_before_summary,
+        "все критичные проверки пройдены" if ready_before_summary else "запуск заблокирован до исправления ошибок выше",
+    ))
     passed = sum(1 for _name, ok, _detail in checks if ok)
     failed = len(checks) - passed
     lines = [
