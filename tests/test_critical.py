@@ -47,7 +47,7 @@ class TestCritical(unittest.IsolatedAsyncioTestCase):
         }
         self.assertIn("ADMIN_ID", loaded_names)
         self.assertTrue(any(
-            isinstance(node, ast.Attribute) and node.attr == "from_user"
+            isinstance(node, ast.Constant) and node.value == "from_user"
             for node in ast.walk(helper)
         ))
         self.assertTrue(any(
